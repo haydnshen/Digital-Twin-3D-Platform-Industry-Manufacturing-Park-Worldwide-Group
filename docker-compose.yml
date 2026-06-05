@@ -18,7 +18,7 @@ services:
       - emqxdata:/opt/emqx/data
       - emqxlog:/opt/emqx/log
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:18083/api/v5/status || wget --no-verbose --tries=1 --spider http://localhost:18083/api/v5/status || exit 1"]
+      test: ["CMD", "emqx", "ctl", "status"]
       interval: 10s
       timeout: 5s
       retries: 5
