@@ -9,18 +9,11 @@
         body { margin: 0; overflow: hidden; background-color: #0f172a; }
         canvas { display: block; }
         .glass-panel {
-            background: rgba(15, 23, 42, 0.75);
+            background: rgba(15, 23, 42, 0.85);
             backdrop-filter: blur(12px);
             -webkit-backdrop-filter: blur(12px);
-            border: 1px solid rgba(51, 65, 85, 0.5);
+            border: 1px solid rgba(51, 65, 85, 0.6);
             box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5), 0 8px 10px -6px rgba(0, 0, 0, 0.3);
-        }
-        @keyframes pulse-alert {
-            0%, 100% { opacity: 1; box-shadow: 0 0 20px rgba(239, 68, 68, 0.5); }
-            50% { opacity: 0.85; box-shadow: 0 0 35px rgba(239, 68, 68, 0.9); }
-        }
-        .animate-pulse-alert {
-            animation: pulse-alert 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite;
         }
     </style>
 </head>
@@ -29,96 +22,62 @@
     <!-- ========================================== -->
     <!-- 数字化看板 UI (Overlay)                    -->
     <!-- ========================================== -->
-    
-    <!-- 左侧面板：设备元数据 -->
-    <div class="absolute top-6 left-6 glass-panel rounded-2xl p-6 w-72 z-10">
-        <div class="flex items-center space-x-2 mb-4 border-b border-slate-700 pb-3">
-            <div class="w-2 h-2 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.8)]"></div>
-            <h2 class="text-lg font-bold text-cyan-400 tracking-wider">设备元数据</h2>
-        </div>
+    <div class="absolute top-6 left-6 glass-panel rounded-2xl p-6 w-72 z-10 font-mono">
+        <div class="text-cyan-400 font-bold text-lg mb-4 border-b border-slate-700 pb-2 tracking-wider">IIoT DIGITAL TWIN</div>
         <div class="space-y-3 text-sm">
             <div class="flex justify-between items-center">
-                <span class="text-slate-400">设备名称</span>
-                <span class="font-mono font-medium text-slate-100">2号空压机</span>
+                <span class="text-slate-400">Device ID:</span>
+                <span class="text-cyan-300 text-xs bg-slate-800 px-2 py-0.5 rounded">air_compressor_02</span>
             </div>
             <div class="flex justify-between items-center">
-                <span class="text-slate-400">设备 ID</span>
-                <span class="font-mono text-cyan-300 text-xs bg-slate-800 px-2 py-0.5 rounded">air_compressor_02</span>
+                <span class="text-slate-400">MQTT Status:</span>
+                <span id="mqtt-status" class="text-red-500 font-bold">OFFLINE</span>
             </div>
             <div class="flex justify-between items-center">
-                <span class="text-slate-400">所属区域</span>
-                <span class="font-mono font-medium text-slate-100">Zone B / Compressor Room</span>
+                <span class="text-slate-400">Pressure (Cur):</span>
+                <span id="p-cur" class="text-white font-bold">0.00 bar</span>
             </div>
             <div class="flex justify-between items-center">
-                <span class="text-slate-400">当前状态</span>
-                <span id="ui-status" class="font-mono font-bold text-green-400 flex items-center">
-                    <span class="w-1.5 h-1.5 rounded-full bg-green-400 mr-1.5 animate-pulse"></span> ONLINE
-                </span>
+                <span class="text-slate-400">Pressure (Tgt):</span>
+                <span id="p-tgt" class="text-slate-300">0.00 bar</span>
+            </div>
+            <div class="flex justify-between items-center">
+                <span class="text-slate-400">Last Update:</span>
+                <span id="update-time" class="text-slate-300">--</span>
+            </div>
+            <div class="flex justify-between items-center border-t border-slate-700 pt-3 mt-3">
+                <span class="text-slate-400">Alarm Status:</span>
+                <span id="alarm-status" class="text-green-400 font-bold">NORMAL</span>
             </div>
         </div>
-    </div>
-
-    <!-- 右侧面板：核心测点 -->
-    <div class="absolute top-6 right-6 glass-panel rounded-2xl p-6 w-72 z-10">
-        <div class="flex items-center space-x-2 mb-4 border-b border-slate-700 pb-3">
-            <div class="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]"></div>
-            <h2 class="text-lg font-bold text-emerald-400 tracking-wider">核心测点</h2>
-        </div>
-        <div class="space-y-5">
-            <div>
-                <div class="text-slate-400 text-xs mb-1 uppercase tracking-wider">当前压力 (Pressure)</div>
-                <div class="flex items-baseline">
-                    <span id="ui-pressure" class="text-5xl font-bold font-mono text-white tabular-nums">0.0</span>
-                    <span class="text-slate-400 ml-2 text-lg">bar</span>
-                </div>
-            </div>
-            <div>
-                <div class="text-slate-400 text-xs mb-1 uppercase tracking-wider">当前温度 (Temperature)</div>
-                <div class="flex items-baseline">
-                    <span id="ui-temp" class="text-5xl font-bold font-mono text-white tabular-nums">0.0</span>
-                    <span class="text-slate-400 ml-2 text-lg">°C</span>
-                </div>
-            </div>
-            <div class="text-xs text-slate-500 mt-4 border-t border-slate-700 pt-3 flex justify-between">
-                <span>最后更新</span>
-                <span id="ui-time" class="font-mono text-slate-300">--:--:--</span>
-            </div>
-        </div>
-    </div>
-
-    <!-- 顶部警报浮窗 -->
-    <div id="ui-alarm" class="hidden absolute top-6 left-1/2 -translate-x-1/2 bg-red-950/80 border border-red-500 rounded-xl px-8 py-4 text-white z-20 animate-pulse-alert">
-        <div class="flex items-center space-x-3">
-            <svg class="w-7 h-7 text-red-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path>
-            </svg>
-            <span class="text-lg font-bold tracking-wider text-red-200">压力超限异常警告 ( > 8.0 bar )</span>
-        </div>
+        <button id="demo-btn" class="mt-5 w-full py-2 bg-slate-800 hover:bg-slate-700 text-cyan-400 border border-slate-600 rounded transition text-sm tracking-wider">
+            Start Demo Data
+        </button>
     </div>
 
     <!-- ========================================== -->
-    <!-- Three.js 核心脚本                          -->
+    <!-- 依赖库引入 (Three.js, OrbitControls, MQTT) -->
     <!-- ========================================== -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <script src="https://unpkg.com/mqtt@5.7.0/dist/mqtt.min.js"></script>
     
     <script>
         // ==========================================
         // 1. 场景、相机、渲染器初始化
         // ==========================================
         const scene = new THREE.Scene();
-        scene.background = new THREE.Color(0x0f172a); // 暗黑工业风背景
+        scene.background = new THREE.Color(0x0f172a);
         scene.fog = new THREE.Fog(0x0f172a, 15, 35);
 
         const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
-        camera.position.set(5, 4, 6);
+        camera.position.set(6, 4, 6);
 
         const renderer = new THREE.WebGLRenderer({ antialias: true });
         renderer.setSize(window.innerWidth, window.innerHeight);
         renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
         renderer.shadowMap.enabled = true;
         renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-        renderer.outputEncoding = THREE.sRGBEncoding;
         document.body.appendChild(renderer.domElement);
 
         // ==========================================
@@ -130,32 +89,19 @@
         controls.target.set(0, 1.2, 0);
         controls.minDistance = 3;
         controls.maxDistance = 15;
-        controls.maxPolarAngle = Math.PI / 2.1; // 限制不能看到地板下方
+        controls.maxPolarAngle = Math.PI / 2.1;
         controls.update();
 
         // ==========================================
         // 3. 灯光编排
         // ==========================================
-        const ambientLight = new THREE.AmbientLight(0xffffff, 0.3);
-        scene.add(ambientLight);
-
+        scene.add(new THREE.AmbientLight(0xffffff, 0.4));
         const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
         dirLight.position.set(5, 10, 5);
         dirLight.castShadow = true;
         dirLight.shadow.mapSize.width = 2048;
         dirLight.shadow.mapSize.height = 2048;
-        dirLight.shadow.camera.near = 0.5;
-        dirLight.shadow.camera.far = 50;
-        dirLight.shadow.camera.left = -10;
-        dirLight.shadow.camera.right = 10;
-        dirLight.shadow.camera.top = 10;
-        dirLight.shadow.camera.bottom = -10;
         scene.add(dirLight);
-
-        // 报警点光源 (初始为绿色，低强度)
-        const alarmLight = new THREE.PointLight(0x00ff00, 0.5, 10);
-        alarmLight.position.set(0, 3.2, 0);
-        scene.add(alarmLight);
 
         // ==========================================
         // 4. 工业地基
@@ -163,199 +109,187 @@
         const gridHelper = new THREE.GridHelper(20, 20, 0x334155, 0x1e293b);
         scene.add(gridHelper);
 
-        const floorGeometry = new THREE.PlaneGeometry(20, 20);
-        const floorMaterial = new THREE.MeshStandardMaterial({ 
-            color: 0x064e3b, // 暗绿色工业地板
-            roughness: 0.8, 
-            metalness: 0.2 
-        });
-        const floor = new THREE.Mesh(floorGeometry, floorMaterial);
+        const floor = new THREE.Mesh(
+            new THREE.PlaneGeometry(20, 20),
+            new THREE.MeshStandardMaterial({ color: 0x064e3b, roughness: 0.8, metalness: 0.2 })
+        );
         floor.rotation.x = -Math.PI / 2;
         floor.position.y = -0.01;
         floor.receiveShadow = true;
         scene.add(floor);
 
         // ==========================================
-        // 5. 孪生实体建模 (2号空压机)
+        // 5. 孪生实体建模 (2号空压机 4x2x2)
         // ==========================================
-        const compressorGroup = new THREE.Group();
-        scene.add(compressorGroup);
+        // 5.1 黑色底座
+        const base = new THREE.Mesh(
+            new THREE.BoxGeometry(4.2, 0.2, 2.2),
+            new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.7, metalness: 0.5 })
+        );
+        base.position.y = 0.1;
+        base.castShadow = true;
+        base.receiveShadow = true;
+        scene.add(base);
 
-        // 5.1 底座 (Base)
-        const baseGeo = new THREE.BoxGeometry(2.8, 0.2, 2.2);
-        const baseMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.7, metalness: 0.5 });
-        const baseMesh = new THREE.Mesh(baseGeo, baseMat);
-        baseMesh.position.y = 0.1;
-        baseMesh.castShadow = true;
-        baseMesh.receiveShadow = true;
-        compressorGroup.add(baseMesh);
-
-        // 5.2 主机箱 (Main Body) - 蓝灰色立方体
-        const bodyGeo = new THREE.BoxGeometry(2.2, 1.6, 1.6);
-        const bodyMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.5, metalness: 0.6 });
-        const bodyMesh = new THREE.Mesh(bodyGeo, bodyMat);
-        bodyMesh.position.y = 1.0;
-        bodyMesh.castShadow = true;
-        compressorGroup.add(bodyMesh);
-
-        // 主机箱边缘倒角/装饰线
-        const edgesGeo = new THREE.EdgesGeometry(bodyGeo);
-        const edgesMat = new THREE.LineBasicMaterial({ color: 0x94a3b8, linewidth: 2 });
-        const edgesMesh = new THREE.LineSegments(edgesGeo, edgesMat);
-        bodyMesh.add(edgesMesh);
-
-        // 5.3 储气罐 (Tank) - 银白色圆柱形
-        const tankGeo = new THREE.CylinderGeometry(0.45, 0.45, 2.4, 32);
-        const tankMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.3, metalness: 0.8 });
-        const tankMesh = new THREE.Mesh(tankGeo, tankMat);
-        tankMesh.rotation.z = Math.PI / 2; // 横放
-        tankMesh.position.set(0, 2.1, 0);
-        tankMesh.castShadow = true;
-        compressorGroup.add(tankMesh);
-
-        // 储气罐封头 (左右半球)
-        const capGeo = new THREE.SphereGeometry(0.45, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2);
-        const capLeft = new THREE.Mesh(capGeo, tankMat);
-        capLeft.rotation.z = -Math.PI / 2;
-        capLeft.position.set(-1.2, 2.1, 0);
-        compressorGroup.add(capLeft);
+        // 5.2 主机箱 (4x2x2) - 工业灰，半透明以展示内部转子
+        const bodyMat = new THREE.MeshStandardMaterial({ 
+            color: 0x475569, roughness: 0.5, metalness: 0.6,
+            transparent: true, opacity: 0.4 
+        });
+        const body = new THREE.Mesh(new THREE.BoxGeometry(4, 2, 2), bodyMat);
+        body.position.y = 1.2;
+        body.castShadow = true;
+        scene.add(body);
         
-        const capRight = new THREE.Mesh(capGeo, tankMat);
-        capRight.rotation.z = Math.PI / 2;
-        capRight.position.set(1.2, 2.1, 0);
-        compressorGroup.add(capRight);
+        // 箱体边框线
+        const edges = new THREE.EdgesGeometry(body.geometry);
+        body.add(new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0x94a3b8 })));
 
-        // 5.4 连接管道
-        const pipeGeo = new THREE.CylinderGeometry(0.08, 0.08, 0.5, 16);
-        const pipeMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.7, roughness: 0.4 });
-        const pipeMesh = new THREE.Mesh(pipeGeo, pipeMat);
-        pipeMesh.position.set(0.6, 1.8, 0.5);
-        pipeMesh.rotation.x = Math.PI / 4;
-        compressorGroup.add(pipeMesh);
+        // 5.3 内部转子 (圆柱) - 可见
+        const rotor = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.6, 0.6, 1.5, 32),
+            new THREE.MeshStandardMaterial({ color: 0x888888, metalness: 0.8, roughness: 0.2 })
+        );
+        rotor.rotation.z = Math.PI / 2;
+        rotor.position.set(0, 1.2, 0);
+        scene.add(rotor);
 
-        // 5.5 排风扇叶 (Fan) - 位于主干正面
-        const fanGroup = new THREE.Group();
-        fanGroup.position.set(0, 1.0, 0.81);
-        compressorGroup.add(fanGroup);
+        // 5.4 管道装饰
+        const pipe = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.15, 0.15, 3, 16),
+            new THREE.MeshStandardMaterial({ color: 0x777777, metalness: 0.6 })
+        );
+        pipe.position.set(2.5, 1.5, 0);
+        pipe.rotation.z = Math.PI / 4;
+        pipe.castShadow = true;
+        scene.add(pipe);
 
-        // 风扇外框
-        const frameGeo = new THREE.TorusGeometry(0.55, 0.06, 16, 32);
-        const frameMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.8, roughness: 0.3 });
-        const frameMesh = new THREE.Mesh(frameGeo, frameMat);
-        fanGroup.add(frameMesh);
-
-        // 扇叶 (3片)
-        const bladeMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.7, roughness: 0.4 });
-        for (let i = 0; i < 3; i++) {
-            const bladeGeo = new THREE.BoxGeometry(0.9, 0.05, 0.18);
-            const blade = new THREE.Mesh(bladeGeo, bladeMat);
-            blade.rotation.z = (i * Math.PI * 2) / 3;
-            blade.castShadow = true;
-            fanGroup.add(blade);
-        }
-
-        // 风扇中心轴
-        const centerGeo = new THREE.CylinderGeometry(0.12, 0.12, 0.15, 32);
-        const centerMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.9 });
-        const centerMesh = new THREE.Mesh(centerGeo, centerMat);
-        centerMesh.rotation.x = Math.PI / 2;
-        fanGroup.add(centerMesh);
-
-        // 5.6 报警灯模型 (位于顶部)
-        const bulbGeo = new THREE.SphereGeometry(0.12, 16, 16);
-        const bulbMat = new THREE.MeshBasicMaterial({ color: 0x00ff00 });
-        const bulbMesh = new THREE.Mesh(bulbGeo, bulbMat);
-        bulbMesh.position.copy(alarmLight.position);
-        bulbMesh.position.y -= 0.1;
-        scene.add(bulbMesh);
-        
-        // 报警灯底座
-        const bulbBaseGeo = new THREE.CylinderGeometry(0.15, 0.15, 0.1, 16);
-        const bulbBaseMat = new THREE.MeshStandardMaterial({ color: 0x1e293b });
-        const bulbBaseMesh = new THREE.Mesh(bulbBaseGeo, bulbBaseMat);
-        bulbBaseMesh.position.set(0, 3.0, 0);
-        scene.add(bulbBaseMesh);
+        // 5.5 状态灯
+        const lightMat = new THREE.MeshStandardMaterial({ color: 0x00ff00, emissive: 0x00ff00, emissiveIntensity: 0.5 });
+        const statusLight = new THREE.Mesh(new THREE.SphereGeometry(0.1, 16, 16), lightMat);
+        statusLight.position.set(-1.5, 2.3, 0.8);
+        scene.add(statusLight);
 
         // ==========================================
-        // 6. 数据驱动与状态变量
+        // 6. LERP 动画与状态变量 (核心)
         // ==========================================
-        const uiStatus = document.getElementById('ui-status');
-        const uiPressure = document.getElementById('ui-pressure');
-        const uiTemp = document.getElementById('ui-temp');
-        const uiTime = document.getElementById('ui-time');
-        const uiAlarm = document.getElementById('ui-alarm');
+        let targetPressure = 0, currentPressure = 0;
+        let targetRotorSpeed = 0, currentRotorSpeed = 0;
+        let currentAlarmMix = 0, targetAlarmMix = 0;
+        let lastUpdate = '--';
 
-        let isConnected = false;
-        let currentPressure = 0;
-        let currentTemp = 0;
-        let isAlarm = false;
+        const normalColor = new THREE.Color(0x475569); // 工业灰
+        const alarmColor = new THREE.Color(0xff4500);  // 橙红警告色
+        const tempColor = new THREE.Color();
+
+        // UI 元素
+        const uiMqtt = document.getElementById('mqtt-status');
+        const uiPCur = document.getElementById('p-cur');
+        const uiPTgt = document.getElementById('p-tgt');
+        const uiTime = document.getElementById('update-time');
+        const uiAlarm = document.getElementById('alarm-status');
 
         // ==========================================
-        // 7. 高频轮询机制 (每 2 秒)
+        // 7. 数据解析逻辑
         // ==========================================
-        async function fetchData() {
-            try {
-                // 使用相对路径，兼容本地与部署环境
-                const res = await fetch('/api/latest?deviceId=air_compressor_02');
-                if (!res.ok) throw new Error('Network response was not ok');
-                const json = await res.json();
-                
-                isConnected = true;
-                uiStatus.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-green-400 mr-1.5 animate-pulse"></span> ONLINE';
-                uiStatus.className = 'font-mono font-bold text-green-400 flex items-center';
-                uiTime.textContent = new Date().toLocaleTimeString();
-                
-                if (json.data) {
-                    if (json.data.pressure) {
-                        currentPressure = json.data.pressure.value;
-                        uiPressure.textContent = currentPressure.toFixed(1);
-                    }
-                    if (json.data.temperature) {
-                        currentTemp = json.data.temperature.value;
-                        uiTemp.textContent = currentTemp.toFixed(1);
-                    }
-                }
-            } catch (e) {
-                console.warn('[Fetch] 数据请求异常:', e);
-                isConnected = false;
-                uiStatus.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-red-500 mr-1.5"></span> OFFLINE';
-                uiStatus.className = 'font-mono font-bold text-red-500 flex items-center';
+        function updateTargetFromPayload(payload) {
+            let p = 0;
+            if (payload.metrics && payload.metrics.pressure !== undefined) {
+                p = payload.metrics.pressure;
+            } else if (payload.pressure !== undefined) {
+                p = payload.pressure;
             }
+            
+            targetPressure = p;
+            targetRotorSpeed = p; // pressure 越大，转速越快
+            targetAlarmMix = p > 8.5 ? 1 : 0; // 严格对齐 SPEC: 8.5 bar 阈值
+            lastUpdate = new Date().toLocaleTimeString();
         }
 
-        setInterval(fetchData, 2000);
-        fetchData(); // 初始化立即执行一次
+        // ==========================================
+        // 8. MQTT over WebSocket 连接
+        // ==========================================
+        const hostname = location.hostname || 'localhost';
+        const mqttUrl = `ws://${hostname}:8083/mqtt`;
+        const client = mqtt.connect(mqttUrl);
+
+        client.on('connect', () => {
+            uiMqtt.textContent = 'ONLINE';
+            uiMqtt.className = 'text-green-400 font-bold';
+            client.subscribe('factory/zoneB/compressor2/telemetry');
+        });
+        client.on('offline', () => { 
+            uiMqtt.textContent = 'OFFLINE'; 
+            uiMqtt.className = 'text-red-500 font-bold'; 
+        });
+        client.on('error', () => { 
+            uiMqtt.textContent = 'ERROR'; 
+            uiMqtt.className = 'text-red-500 font-bold'; 
+        });
+
+        client.on('message', (topic, message) => {
+            try {
+                updateTargetFromPayload(JSON.parse(message.toString()));
+            } catch (e) { console.warn('MQTT parse error', e); }
+        });
 
         // ==========================================
-        // 8. 动画循环 (requestAnimationFrame)
+        // 9. Demo 模式
+        // ==========================================
+        let demoInterval = null;
+        document.getElementById('demo-btn').addEventListener('click', (e) => {
+            if (demoInterval) {
+                clearInterval(demoInterval);
+                demoInterval = null;
+                e.target.textContent = 'Start Demo Data';
+            } else {
+                demoInterval = setInterval(() => {
+                    const p = Math.random() * 12; // 0 ~ 12 bar 随机
+                    updateTargetFromPayload({ metrics: { pressure: p } });
+                }, 2000);
+                e.target.textContent = 'Stop Demo';
+            }
+        });
+
+        // ==========================================
+        // 10. 动画循环 (requestAnimationFrame)
         // ==========================================
         function animate() {
             requestAnimationFrame(animate);
             
-            // 8.1 运行状态联动：扇叶旋转
-            if (isConnected) {
-                fanGroup.rotation.z -= 0.08; // 顺时针持续旋转
+            // 10.1 LERP 平滑插值 (严禁直接赋值)
+            currentPressure += (targetPressure - currentPressure) * 0.05;
+            currentRotorSpeed += (targetRotorSpeed - currentRotorSpeed) * 0.05;
+            currentAlarmMix += (targetAlarmMix - currentAlarmMix) * 0.05;
+            
+            // 10.2 转子 X 轴旋转联动
+            rotor.rotation.x += currentRotorSpeed * 0.01; 
+            
+            // 10.3 颜色插值 (工业灰 -> 橙红)
+            tempColor.copy(normalColor).lerp(alarmColor, currentAlarmMix);
+            bodyMat.color.copy(tempColor);
+            
+            // 10.4 状态灯联动
+            if (currentAlarmMix > 0.5) {
+                lightMat.color.setHex(0xff0000);
+                lightMat.emissive.setHex(0xff0000);
+            } else {
+                lightMat.color.setHex(0x00ff00);
+                lightMat.emissive.setHex(0x00ff00);
             }
             
-            // 8.2 阈值报警联动：pressure > 8.0 bar
-            if (currentPressure > 8.0) {
-                if (!isAlarm) {
-                    isAlarm = true;
-                    uiAlarm.classList.remove('hidden');
-                }
-                // 红色报警点光源呼吸闪烁
-                alarmLight.color.setHex(0xff0000);
-                alarmLight.intensity = 1.5 + Math.sin(Date.now() * 0.005) * 1.5;
-                bulbMat.color.setHex(0xff0000);
+            // 10.5 UI 面板更新
+            uiPCur.textContent = currentPressure.toFixed(2) + ' bar';
+            uiPTgt.textContent = targetPressure.toFixed(2) + ' bar';
+            uiTime.textContent = lastUpdate;
+            
+            // 严格对齐 SPEC: > 8.5 bar 显示黄色闪烁 WARN
+            if (currentPressure > 8.5) {
+                uiAlarm.textContent = 'WARN';
+                uiAlarm.className = 'text-yellow-400 animate-pulse font-bold';
             } else {
-                if (isAlarm) {
-                    isAlarm = false;
-                    uiAlarm.classList.add('hidden');
-                }
-                // 正常状态：绿色常亮
-                alarmLight.color.setHex(0x00ff00);
-                alarmLight.intensity = 0.5;
-                bulbMat.color.setHex(0x00ff00);
+                uiAlarm.textContent = 'NORMAL';
+                uiAlarm.className = 'text-green-400 font-bold';
             }
             
             controls.update();
@@ -364,7 +298,7 @@
         animate();
 
         // ==========================================
-        // 9. 窗口自适应 (Resize)
+        // 11. 窗口自适应 (Resize)
         // ==========================================
         window.addEventListener('resize', () => {
             camera.aspect = window.innerWidth / window.innerHeight;
