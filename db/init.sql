@@ -162,7 +162,23 @@ CREATE TABLE IF NOT EXISTS asset_import_jobs (
 );
 CREATE INDEX IF NOT EXISTS idx_import_jobs_committed ON asset_import_jobs(committed_at DESC);
 
--- 9) 审计日志 ---------------------------------------------------------------
+-- 9) 用户与角色 (RBAC，单租户) ----------------------------------------------
+-- 角色：SUPER_ADMIN(开发方) / ADMIN(客户高层) / OPERATOR(基层) / VIEWER(只读)
+-- 账号统一由 SUPER_ADMIN 后台开通；初始 super/admin 由后端启动时种子。
+CREATE TABLE IF NOT EXISTS users (
+    id                   TEXT PRIMARY KEY,
+    username             TEXT NOT NULL UNIQUE,
+    password_hash        TEXT NOT NULL,
+    role                 TEXT NOT NULL DEFAULT 'VIEWER',
+    display_name         TEXT,
+    status               TEXT NOT NULL DEFAULT 'active',  -- active / disabled
+    must_change_password BOOLEAN NOT NULL DEFAULT TRUE,
+    last_login_at        TIMESTAMPTZ,
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at           TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 10) 审计日志 --------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS audit_log (
     id          BIGSERIAL PRIMARY KEY,
     entity_type TEXT NOT NULL,

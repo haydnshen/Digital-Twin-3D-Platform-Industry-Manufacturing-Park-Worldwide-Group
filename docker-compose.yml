@@ -14,9 +14,22 @@ services:
     environment:
       - EMQX_NAME=emqx
       - EMQX_HOST=127.0.0.1
+      # Dashboard 登录密码 (默认用户 admin)
+      - EMQX_DASHBOARD__DEFAULT_PASSWORD=${EMQX_DASHBOARD_PASSWORD:-emqx_admin_2026}
+      # 认证：内置数据库 (关闭匿名)；用户由后端启动时经 REST API 幂等创建
+      - EMQX_AUTHENTICATION__1__MECHANISM=password_based
+      - EMQX_AUTHENTICATION__1__BACKEND=built_in_database
+      - EMQX_AUTHENTICATION__1__USER_ID_TYPE=username
+      - EMQX_AUTHENTICATION__1__PASSWORD_HASH_ALGORITHM__NAME=plain
+      # 授权：默认拒绝 + 文件 ACL
+      - EMQX_AUTHORIZATION__NO_MATCH=deny
+      - EMQX_AUTHORIZATION__SOURCES__1__TYPE=file
+      - EMQX_AUTHORIZATION__SOURCES__1__ENABLE=true
+      - EMQX_AUTHORIZATION__SOURCES__1__PATH=/opt/emqx/etc/acl.conf
     volumes:
       - emqxdata:/opt/emqx/data
       - emqxlog:/opt/emqx/log
+      - ./emqx/acl.conf:/opt/emqx/etc/acl.conf:ro
     healthcheck:
       test: ["CMD", "emqx", "ctl", "status"]
       interval: 10s
@@ -68,7 +81,17 @@ services:
       - PGPASSWORD=${PGPASSWORD}
       - MQTT_URL=${MQTT_URL}
       - MQTT_TOPIC=${MQTT_TOPIC}
+      - MQTT_USERNAME=${MQTT_USERNAME}
+      - MQTT_PASSWORD=${MQTT_PASSWORD}
+      # 后端经 EMQX REST API 幂等创建 MQTT 用户所需
+      - EMQX_API=http://emqx:18083/api/v5
+      - EMQX_DASHBOARD_PASSWORD=${EMQX_DASHBOARD_PASSWORD:-emqx_admin_2026}
+      - DEVICE_DEMO_PASSWORD=${DEVICE_DEMO_PASSWORD:-device_2026}
       - CORS_ORIGIN=${CORS_ORIGIN}
+      # 鉴权
+      - JWT_SECRET=${JWT_SECRET}
+      - JWT_EXPIRES=${JWT_EXPIRES}
+      - SEED_PASSWORD=${SEED_PASSWORD}
       # 启动时执行的 schema/seed (单一数据源 / 幂等迁移)
       - DB_INIT_SQL=/app/db/init.sql
     volumes:

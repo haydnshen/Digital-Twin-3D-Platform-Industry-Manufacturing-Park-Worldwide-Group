@@ -14,6 +14,8 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const XLSX = require('xlsx');
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -54,6 +56,68 @@ const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((err) => 
     console.error(`[API] ${req.method} ${req.path} error:`, err.message);
     if (!res.headersSent) res.status(500).json({ error: 'internal_error', message: err.message });
 });
+
+// ==========================================================================
+// 鉴权与 RBAC (单租户, 4 角色: SUPER_ADMIN/ADMIN/OPERATOR/VIEWER)
+// ==========================================================================
+const JWT_SECRET = process.env.JWT_SECRET || 'dev-insecure-secret-change-me';
+const JWT_EXPIRES = process.env.JWT_EXPIRES || '12h';
+if (!process.env.JWT_SECRET) console.warn('[AUTH] JWT_SECRET 未设置，使用不安全的开发默认值，请在 .env 配置！');
+
+const ROLES = ['SUPER_ADMIN', 'ADMIN', 'OPERATOR', 'VIEWER'];
+const ADMIN_UP = ['SUPER_ADMIN', 'ADMIN'];
+const OPS_UP = ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'];
+
+// 写操作角色规则 (path 为去掉 /api 前缀后的相对路径)；GET 默认任意登录用户(含 VIEWER)可读
+const WRITE_RULES = [
+    { test: (m, p) => p.startsWith('/users'), roles: ['SUPER_ADMIN'] },          // 用户管理(含查询)仅开发方
+    { test: (m, p) => m === 'POST' && p.startsWith('/assets/import'), roles: ADMIN_UP },
+    { test: (m, p) => (m === 'POST' || m === 'PATCH' || m === 'PUT') && /^\/assets(\/|$)/.test(p), roles: ADMIN_UP },
+    { test: (m, p) => (m === 'POST' || m === 'PATCH' || m === 'PUT') && /^\/points(\/|$)/.test(p), roles: ADMIN_UP },
+    { test: (m, p) => m === 'PATCH' && /^\/alarms\//.test(p), roles: OPS_UP },
+    { test: (m, p) => m === 'POST' && /^\/alarms\/.+\/workorder$/.test(p), roles: OPS_UP },
+    { test: (m, p) => (m === 'POST' || m === 'PATCH') && /^\/workorders(\/|$)/.test(p), roles: OPS_UP },
+];
+
+// /api 总守卫：除登录外都需有效 JWT；命中写规则再按角色校验
+function apiGuard(req, res, next) {
+    if (req.path === '/auth/login') return next();
+    const h = req.headers.authorization || '';
+    const token = h.startsWith('Bearer ') ? h.slice(7) : null;
+    if (!token) return res.status(401).json({ error: 'unauthorized', message: '需要登录' });
+    try {
+        req.user = jwt.verify(token, JWT_SECRET);
+    } catch {
+        return res.status(401).json({ error: 'invalid_token', message: '登录已过期，请重新登录' });
+    }
+    for (const r of WRITE_RULES) {
+        if (r.test(req.method, req.path)) {
+            if (!r.roles.includes(req.user.role)) return res.status(403).json({ error: 'forbidden', message: '权限不足' });
+            break;
+        }
+    }
+    next();
+}
+
+const signToken = (u) => jwt.sign(
+    { sub: u.id, username: u.username, role: u.role, name: u.display_name },
+    JWT_SECRET, { expiresIn: JWT_EXPIRES });
+
+// 启动时种子默认账号 (仅当 users 表为空)：super(SUPER_ADMIN) + admin(ADMIN)
+async function seedUsers() {
+    try {
+        const { rows } = await q('SELECT COUNT(*)::int AS n FROM users');
+        if (rows[0].n > 0) return;
+        const pw = process.env.SEED_PASSWORD || 'Twin@2026';
+        await q(`INSERT INTO users (id, username, password_hash, role, display_name, must_change_password)
+                 VALUES ($1,'super',$2,'SUPER_ADMIN','开发方超级管理员',TRUE),
+                        ($3,'admin',$4,'ADMIN','客户管理员',TRUE)`,
+            [genId('user'), bcrypt.hashSync(pw, 10), genId('user'), bcrypt.hashSync(pw, 10)]);
+        console.warn(`[AUTH] 已创建初始账号 super/admin，默认密码=${pw} —— 请首次登录后立即修改！`);
+    } catch (err) {
+        console.error('[AUTH] seedUsers error:', err.message);
+    }
+}
 
 // ==========================================================================
 // 启动时执行 init.sql (单一数据源 / 幂等迁移)，找不到时回退最小建表
@@ -148,6 +212,50 @@ async function evaluateAlarms(client, assetCode, metricName, value) {
 }
 
 // ==========================================================================
+// 启动时经 EMQX REST API 幂等创建 MQTT 用户 (5.3 不支持 bootstrap_file)
+//   backend_ingestor 为 superuser(免 ACL)；设备账号受 acl.conf 限制。
+// ==========================================================================
+async function ensureMqttUsers() {
+    const base = process.env.EMQX_API;
+    const dashUser = process.env.EMQX_DASHBOARD_USER || 'admin';
+    const dashPw = process.env.EMQX_DASHBOARD_PASSWORD;
+    if (!base || !dashPw || !process.env.MQTT_PASSWORD) {
+        console.warn('[MQTT] 未配置 EMQX_API/凭证，跳过 MQTT 用户初始化 (EMQX 可能仍匿名)');
+        return;
+    }
+    const authId = 'password_based:built_in_database';
+    const users = [
+        { user_id: process.env.MQTT_USERNAME || 'backend_ingestor', password: process.env.MQTT_PASSWORD, is_superuser: true },
+        { user_id: 'air_compressor_02', password: process.env.DEVICE_DEMO_PASSWORD || 'device_2026', is_superuser: false },
+    ];
+    // EMQX 启动后 dashboard 可能稍迟就绪，重试几次
+    for (let attempt = 1; attempt <= 10; attempt++) {
+        try {
+            const login = await fetch(`${base}/login`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username: dashUser, password: dashPw }),
+            });
+            if (!login.ok) throw new Error(`login ${login.status}`);
+            const { token } = await login.json();
+            for (const u of users) {
+                const r = await fetch(`${base}/authentication/${authId}/users`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                    body: JSON.stringify(u),
+                });
+                if (r.status === 201) console.log(`[MQTT] 已创建 MQTT 用户 ${u.user_id}`);
+                else if (r.status === 409) console.log(`[MQTT] MQTT 用户已存在 ${u.user_id}`);
+                else console.warn(`[MQTT] 创建用户 ${u.user_id} 返回 ${r.status}: ${await r.text()}`);
+            }
+            return;
+        } catch (e) {
+            if (attempt === 10) { console.error('[MQTT] ensureMqttUsers 最终失败:', e.message); return; }
+            await new Promise((res) => setTimeout(res, 2000));
+        }
+    }
+}
+
+// ==========================================================================
 // MQTT 采集入库
 // ==========================================================================
 const mqttUrl = process.env.MQTT_URL || 'mqtt://emqx:1883';
@@ -156,6 +264,8 @@ const clientId = `backend_ingestor_${Math.random().toString(16).slice(2, 10)}`;
 
 const mqttClient = mqtt.connect(mqttUrl, {
     clientId, clean: true, connectTimeout: 4000, reconnectPeriod: 5000,
+    username: process.env.MQTT_USERNAME || undefined,
+    password: process.env.MQTT_PASSWORD || undefined,
 });
 
 mqttClient.on('connect', () => {
@@ -236,6 +346,75 @@ app.get('/healthz', wrap(async (req, res) => {
     const mqttStatus = mqttClient.connected ? 'ok' : 'disconnected';
     const healthy = db === 'ok' && mqttStatus === 'ok';
     res.status(healthy ? 200 : 503).json({ status: healthy ? 'healthy' : 'unhealthy', db, mqtt: mqttStatus });
+}));
+
+// ==========================================================================
+// 鉴权守卫：除 /api/auth/login 外，所有 /api/* 需登录；写操作再按角色校验
+// (healthz、静态前端、/templates 不在 /api 下，保持公开以便登录前可访问)
+// ==========================================================================
+app.use('/api', apiGuard);
+
+// ==========================================================================
+// API · 认证与用户管理
+// ==========================================================================
+app.post('/api/auth/login', wrap(async (req, res) => {
+    const { username, password } = req.body || {};
+    if (!username || !password) return res.status(400).json({ error: 'username and password required' });
+    const u = (await q('SELECT * FROM users WHERE username = $1', [username])).rows[0];
+    if (!u || u.status !== 'active' || !bcrypt.compareSync(password, u.password_hash)) {
+        return res.status(401).json({ error: 'invalid_credentials', message: '用户名或密码错误' });
+    }
+    await q('UPDATE users SET last_login_at = NOW() WHERE id = $1', [u.id]);
+    res.json({ token: signToken(u), user: { username: u.username, role: u.role, displayName: u.display_name, mustChangePassword: u.must_change_password } });
+}));
+
+app.get('/api/auth/me', wrap(async (req, res) => {
+    res.json({ username: req.user.username, role: req.user.role, name: req.user.name });
+}));
+
+// 修改自己的密码 (任意登录用户)
+app.post('/api/auth/change-password', wrap(async (req, res) => {
+    const { oldPassword, newPassword } = req.body || {};
+    if (!newPassword || String(newPassword).length < 8) return res.status(400).json({ error: 'weak_password', message: '新密码至少 8 位' });
+    const u = (await q('SELECT * FROM users WHERE id = $1', [req.user.sub])).rows[0];
+    if (!u || !bcrypt.compareSync(oldPassword || '', u.password_hash)) return res.status(401).json({ error: 'invalid_old_password' });
+    await q('UPDATE users SET password_hash = $1, must_change_password = FALSE, updated_at = NOW() WHERE id = $2', [bcrypt.hashSync(newPassword, 10), u.id]);
+    res.json({ ok: true });
+}));
+
+// 用户管理 (仅 SUPER_ADMIN，由 WRITE_RULES 对 /users 全方法守卫)
+app.get('/api/users', wrap(async (req, res) => {
+    const { rows } = await q('SELECT id, username, role, display_name, status, must_change_password, last_login_at, created_at FROM users ORDER BY created_at');
+    res.json({ items: rows });
+}));
+app.post('/api/users', wrap(async (req, res) => {
+    const { username, password, role, displayName } = req.body || {};
+    if (!username || !password || !role) return res.status(400).json({ error: 'username, password, role required' });
+    if (!ROLES.includes(role)) return res.status(400).json({ error: 'invalid_role' });
+    if (String(password).length < 8) return res.status(400).json({ error: 'weak_password', message: '密码至少 8 位' });
+    try {
+        const { rows } = await q(`INSERT INTO users (id, username, password_hash, role, display_name)
+                                  VALUES ($1,$2,$3,$4,$5) RETURNING id, username, role, display_name, status`,
+            [genId('user'), username, bcrypt.hashSync(password, 10), role, displayName || null]);
+        res.status(201).json(rows[0]);
+    } catch (e) {
+        if (e.code === '23505') return res.status(409).json({ error: 'username_exists' });
+        throw e;
+    }
+}));
+app.patch('/api/users/:id', wrap(async (req, res) => {
+    const b = req.body || {};
+    const fields = []; const params = [];
+    const set = (col, val) => { params.push(val); fields.push(`${col}=$${params.length}`); };
+    if (b.role) { if (!ROLES.includes(b.role)) return res.status(400).json({ error: 'invalid_role' }); set('role', b.role); }
+    if (b.displayName !== undefined) set('display_name', b.displayName);
+    if (b.status) { if (!['active', 'disabled'].includes(b.status)) return res.status(400).json({ error: 'invalid_status' }); set('status', b.status); }
+    if (b.password) { if (String(b.password).length < 8) return res.status(400).json({ error: 'weak_password' }); set('password_hash', bcrypt.hashSync(b.password, 10)); set('must_change_password', true); }
+    if (!fields.length) return res.status(400).json({ error: 'nothing_to_update' });
+    params.push(req.params.id);
+    const { rows } = await q(`UPDATE users SET ${fields.join(', ')}, updated_at=NOW() WHERE id=$${params.length} RETURNING id, username, role, display_name, status`, params);
+    if (!rows[0]) return res.status(404).json({ error: 'not_found' });
+    res.json(rows[0]);
 }));
 
 // ==========================================================================
@@ -714,6 +893,10 @@ app.post('/api/workorders', wrap(async (req, res) => {
 
 app.patch('/api/workorders/:id', wrap(async (req, res) => {
     const b = req.body || {};
+    // 工单指派属管理级操作：OPERATOR 不能改派负责人 (只能处理)
+    if (b.assignee !== undefined && req.user.role === 'OPERATOR') {
+        return res.status(403).json({ error: 'forbidden', message: '指派负责人需管理员权限' });
+    }
     const { rows } = await q(`
         UPDATE workorders SET
             status   = COALESCE($1, status),
@@ -743,6 +926,8 @@ async function start() {
         process.exit(1);
     }
     await applySchema();
+    await seedUsers();
+    await ensureMqttUsers();
     await refreshThresholdCache();
     setInterval(refreshThresholdCache, 60_000).unref();
     app.listen(PORT, () => console.log(`[Server] Listening on port ${PORT}`));

@@ -117,11 +117,39 @@ curl "http://localhost:3000/api/alarms?assetCode=air_compressor_02"   # pressure
 - 云边协同：每基地登记 `edge_gateways`，设备资产可绑定网关；未知设备 MQTT 接入时自动在「默认基地/未分配」建档，后续用导入接口归位。
 - `db/init.sql` 为单一数据源，后端启动时执行（幂等），等价于一次轻量 schema 迁移。
 
+## 登录与权限（RBAC，单租户）
+
+API 与 MQTT 均需鉴权，不再匿名开放。四类角色：
+
+| 角色 | 说明 | 写权限范围 |
+|---|---|---|
+| `SUPER_ADMIN` | 开发方 | 全部 + 平台配置 + 用户管理 |
+| `ADMIN` | 客户高层 | 资产/导入/阈值/告警/工单（不含用户管理与平台配置） |
+| `OPERATOR` | 客户基层 | 告警确认、工单创建/处理（不含资产导入/改阈值/指派） |
+| `VIEWER` | 只读 | 仅查看（大屏/领导看板） |
+
+**初始账号**（后端首次启动自动创建，密码取 `.env` 的 `SEED_PASSWORD`，默认 `Twin@2026`，**首次登录后务必改密**）：
+- `super` / SUPER_ADMIN ，`admin` / ADMIN 。普通账号（OPERATOR/VIEWER）由 `super` 通过 `POST /api/users` 开通。
+
+登录拿 Token，后续请求带 `Authorization: Bearer <token>`：
+
+```bash
+curl -X POST http://localhost:3000/api/auth/login -H "Content-Type: application/json" \
+  -d '{"username":"admin","password":"Twin@2026"}'
+# 改密：POST /api/auth/change-password { oldPassword, newPassword }
+# 建号(super)：POST /api/users { username, password, role, displayName }
+```
+
+鉴权相关接口：`POST /api/auth/login`、`GET /api/auth/me`、`POST /api/auth/change-password`、`GET/POST/PATCH /api/users`(仅 super)。
+
+> 注意：开启鉴权后，浏览器**不再直连 EMQX** 取实时数据（避免在前端暴露 MQTT 凭证）。新前端应通过后端获取实时数据；EMQX 仅供边缘设备/后端用凭证接入。
+
 ## 生产部署注意
 
-- **务必修改** `.env` 中 PostgreSQL 默认密码，并将 `CORS_ORIGIN` 收紧为具体域名。
-- 不要把 PostgreSQL `5432` 与 EMQX Dashboard `18083` 暴露到公网。
-- EMQX 默认账号密码随镜像版本变化，以官方说明为准并及时修改。
+- **务必修改** `.env` 中所有默认密码：`POSTGRES_PASSWORD`、`SEED_PASSWORD`、`MQTT_PASSWORD`（须与 `emqx/acl.conf` 对应账号一致）、`EMQX_DASHBOARD_PASSWORD`、`JWT_SECRET`（长随机串）。
+- 将 `CORS_ORIGIN` 收紧为具体前端域名，避免 `*`。
+- 不要把 PostgreSQL `5432` 与 EMQX Dashboard `18083` 暴露到公网；全站走 HTTPS（反向代理 + Let's Encrypt）。
+- MQTT 用户由后端启动时经 EMQX REST API 幂等创建；新增现场设备账号可在 EMQX Dashboard 或扩展 `ensureMqttUsers` 配置，并在 `emqx/acl.conf` 限定其可发布的 topic。
 
 ## 常见问题
 
