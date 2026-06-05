@@ -49,10 +49,66 @@ const mqttClient = mqtt.connect(mqttUrl, {
     reconnectPeriod: 5000,
 });
 
+// ==========================================
+// DB Auto-Healing & Seed
+// ==========================================
+async function initDbSchemaAndSeed() {
+    try {
+        console.log('[DB] Running auto-healing schema and seed...');
+        
+        // 1. 创建 devices 表
+        await pool.query(`
+            CREATE TABLE IF NOT EXISTS devices (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                location TEXT,
+                status TEXT NOT NULL DEFAULT 'unknown',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+        `);
+
+        // 2. 创建 telemetry_data 表
+        await pool.query(`
+            CREATE TABLE IF NOT EXISTS telemetry_data (
+                id BIGSERIAL PRIMARY KEY,
+                device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+                metric_name TEXT NOT NULL,
+                metric_value DOUBLE PRECISION NOT NULL,
+                ts TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                raw_value DOUBLE PRECISION NULL,
+                topic TEXT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+        `);
+
+        // 创建复合索引，优化时序查询性能
+        await pool.query(`CREATE INDEX IF NOT EXISTS idx_telemetry_device_ts ON telemetry_data (device_id, ts DESC);`);
+        await pool.query(`CREATE INDEX IF NOT EXISTS idx_telemetry_device_metric_ts ON telemetry_data (device_id, metric_name, ts DESC);`);
+
+        // 3. 检查并插入初始设备元数据 (2号空压机)
+        const res = await pool.query(`SELECT id FROM devices WHERE id = $1`, ['air_compressor_02']);
+        if (res.rowCount === 0) {
+            await pool.query(`
+                INSERT INTO devices (id, name, location, status)
+                VALUES ($1, $2, $3, $4)
+            `, ['air_compressor_02', '2号空压机', 'Factory / Zone B / Compressor Room', 'online']);
+            console.log('[DB] Seed data inserted: air_compressor_02 (2号空压机)');
+        } else {
+            console.log('[DB] Seed data already exists: air_compressor_02');
+        }
+        
+        console.log('[DB] Auto-healing schema and seed completed.');
+    } catch (err) {
+        console.error('[DB] Auto-healing schema and seed failed:', err.message);
+    }
+}
+
 async function checkDb() {
     try {
         await pool.query('SELECT 1');
         console.log('[DB] Connected successfully.');
+        await initDbSchemaAndSeed();
     } catch (err) {
         console.error('[DB] Connection failed:', err.message);
         process.exit(1);
