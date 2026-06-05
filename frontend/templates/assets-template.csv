@@ -1,0 +1,9 @@
+site_code,parent_code,asset_code,name,asset_type,level_code,industry_tags,location,model_ref
+SITE-EAST-01,,ZONE-B,B区·动力站,AREA,AREA,动力,华东基地/B区,
+SITE-EAST-01,ZONE-B,LINE-AIR,空压站,LINE,LINE,压缩空气,B区/空压站,
+SITE-EAST-01,LINE-AIR,air_compressor_01,1号空压机,AIR_COMPRESSOR,DEVICE,压缩空气,B区/空压站,compressor_box_4x2x2
+SITE-EAST-01,LINE-AIR,air_compressor_02,2号空压机,AIR_COMPRESSOR,DEVICE,压缩空气,B区/空压站,compressor_box_4x2x2
+SITE-EAST-01,LINE-AIR,air_compressor_03,3号空压机,AIR_COMPRESSOR,DEVICE,压缩空气,B区/空压站,compressor_box_4x2x2
+SITE-EAST-01,ZONE-B,LINE-POWER,配电室,LINE,LINE,配电,B区/配电室,
+SITE-EAST-01,LINE-POWER,transformer_01,1号变压器,TRANSFORMER,DEVICE,配电,B区/配电室,transformer_box
+SITE-EAST-01,LINE-POWER,transformer_02,2号变压器,TRANSFORMER,DEVICE,配电,B区/配电室,transformer_box

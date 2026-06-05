@@ -1,0 +1,7 @@
+asset_code,point_code,name,metric_name,unit,data_type,protocol,address_ref,scale,frequency,warn_low,warn_high,alarm_low,alarm_high
+air_compressor_01,air_compressor_01.pressure,排气压力,pressure,bar,AI,Modbus-RTU,FC03@0x0010,0.01,1s,,8.5,,10
+air_compressor_01,air_compressor_01.temp,排气温度,temp,℃,AI,Modbus-RTU,FC03@0x0011,0.1,5s,,90,,105
+air_compressor_02,air_compressor_02.pressure,排气压力,pressure,bar,AI,Modbus-RTU,FC03@0x0010,0.01,1s,,8.5,,10
+air_compressor_02,air_compressor_02.temp,排气温度,temp,℃,AI,Modbus-RTU,FC03@0x0011,0.1,5s,,90,,105
+transformer_01,transformer_01.temp,绕组温度,temp,℃,AI,Modbus-TCP,40001,0.1,5s,,120,,140
+transformer_01,transformer_01.load,负载率,load,%,AI,Modbus-TCP,40002,0.1,5s,,80,,100
