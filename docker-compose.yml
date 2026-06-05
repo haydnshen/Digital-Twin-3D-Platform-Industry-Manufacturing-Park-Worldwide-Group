@@ -1,0 +1,91 @@
+version: '3.8'
+
+services:
+  # ==========================================
+  # EMQX MQTT 消息中枢
+  # ==========================================
+  emqx:
+    image: emqx/emqx:5.3.2
+    container_name: iiot_emqx
+    ports:
+      - "1883:1883"   # MQTT TCP
+      - "8083:8083"   # MQTT WebSocket
+      - "18083:18083" # EMQX Dashboard
+    environment:
+      - EMQX_NAME=emqx
+      - EMQX_HOST=127.0.0.1
+    volumes:
+      - emqxdata:/opt/emqx/data
+      - emqxlog:/opt/emqx/log
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:18083/api/v5/status || wget --no-verbose --tries=1 --spider http://localhost:18083/api/v5/status || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - iiot_net
+
+  # ==========================================
+  # PostgreSQL 时序数据存储
+  # ==========================================
+  postgres:
+    image: postgres:17-alpine
+    container_name: iiot_postgres
+    ports:
+      - "5432:5432"
+    environment:
+      - POSTGRES_DB=${POSTGRES_DB}
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - iiot_net
+
+  # ==========================================
+  # Backend API & 前端静态托管
+  # ==========================================
+  backend:
+    build: ./backend
+    container_name: iiot_backend
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      - NODE_ENV=${NODE_ENV}
+      - PORT=${PORT}
+      - PGHOST=${PGHOST}
+      - PGPORT=${PGPORT}
+      - PGDATABASE=${PGDATABASE}
+      - PGUSER=${PGUSER}
+      - PGPASSWORD=${PGPASSWORD}
+      - MQTT_URL=${MQTT_URL}
+      - MQTT_TOPIC=${MQTT_TOPIC}
+      - CORS_ORIGIN=${CORS_ORIGIN}
+    volumes:
+      # 将本地 frontend 目录挂载到容器的 /app/public，供 Express 静态托管
+      - ./frontend:/app/public:ro
+    depends_on:
+      emqx:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - iiot_net
+
+volumes:
+  pgdata:
+  emqxdata:
+  emqxlog:
+
+networks:
+  iiot_net:
+    driver: bridge
