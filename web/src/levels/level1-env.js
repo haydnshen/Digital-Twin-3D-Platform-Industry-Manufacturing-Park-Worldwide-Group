@@ -1,0 +1,73 @@
+import * as THREE from 'three';
+import { createClayMaterial } from '../materials/clayMaterial.js';
+
+// Level 1 园区宏观：解析 footprint+height geojson，按高度拉伸为干净白模 (clay)。
+// 经纬度→局部平面：以包围盒中心为原点，按米/度近似投影 (赤道附近足够，演示用)。
+const M_PER_DEG_LAT = 111320;
+
+export async function buildLevel1Env(url = '/fixtures/sample-buildings.geojson') {
+  const group = new THREE.Group();
+  group.name = 'level1-env';
+
+  const geojson = await fetch(url).then((r) => r.json());
+  const features = geojson.features || [];
+
+  // 计算中心经纬度
+  let minLon = Infinity, maxLon = -Infinity, minLat = Infinity, maxLat = -Infinity;
+  for (const f of features) {
+    for (const [lon, lat] of f.geometry.coordinates[0]) {
+      minLon = Math.min(minLon, lon); maxLon = Math.max(maxLon, lon);
+      minLat = Math.min(minLat, lat); maxLat = Math.max(maxLat, lat);
+    }
+  }
+  const cLon = (minLon + maxLon) / 2;
+  const cLat = (minLat + maxLat) / 2;
+  const mPerDegLon = M_PER_DEG_LAT * Math.cos((cLat * Math.PI) / 180);
+  const project = (lon, lat) => [(lon - cLon) * mPerDegLon, (lat - cLat) * M_PER_DEG_LAT];
+
+  const clay = createClayMaterial();
+  const buildings = [];
+
+  for (const f of features) {
+    const ring = f.geometry.coordinates[0];
+    const shape = new THREE.Shape();
+    ring.forEach(([lon, lat], i) => {
+      const [x, z] = project(lon, lat);
+      if (i === 0) shape.moveTo(x, z);
+      else shape.lineTo(x, z);
+    });
+    const height = Number(f.properties?.height) || 12;
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false });
+    // Extrude 在 XY 平面沿 +Z 拉伸；旋转到 Y 朝上（地面 XZ、高度 Y）
+    geo.rotateX(-Math.PI / 2);
+
+    const mesh = new THREE.Mesh(geo, clay);
+    mesh.userData = { level: 'L1', kind: 'building', assetCode: f.properties?.id, name: f.properties?.name };
+    // 体块轮廓线增强白模可读性
+    const edges = new THREE.LineSegments(
+      new THREE.EdgesGeometry(geo),
+      new THREE.LineBasicMaterial({ color: 0x9adce0, transparent: true, opacity: 0.35 }),
+    );
+    mesh.add(edges);
+    group.add(mesh);
+    buildings.push(mesh);
+  }
+
+  // 包围盒，供相机框选
+  const bbox = new THREE.Box3().setFromObject(group);
+  return { group, buildings, bbox };
+}
+
+// 让相机框住整个包围盒
+export function fitCameraToBox(camera, controls, box, offset = 1.4) {
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  const maxSize = Math.max(size.x, size.y, size.z);
+  const dist = (maxSize / (2 * Math.tan((camera.fov * Math.PI) / 360))) * offset;
+  camera.position.set(center.x + dist * 0.8, center.y + dist * 0.7, center.z + dist * 0.8);
+  camera.near = Math.max(0.1, dist / 100);
+  camera.far = dist * 12;
+  camera.updateProjectionMatrix();
+  controls.target.copy(center);
+  controls.update();
+}

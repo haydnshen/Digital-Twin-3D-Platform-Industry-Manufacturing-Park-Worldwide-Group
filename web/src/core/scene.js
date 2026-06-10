@@ -1,0 +1,34 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+// 暗色工业场景 + 灯光 + 自适应相机。
+export function createScene() {
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x071013);
+  scene.fog = new THREE.Fog(0x071013, 60, 220);
+
+  const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 2000);
+  camera.position.set(70, 54, 84);
+
+  scene.add(new THREE.HemisphereLight(0xdffbff, 0x0c1a1e, 1.3));
+  const key = new THREE.DirectionalLight(0xffffff, 1.6);
+  key.position.set(80, 110, 50);
+  scene.add(key);
+  const top = new THREE.PointLight(0x9fe9ef, 0.5);
+  top.position.set(0, 90, 0);
+  scene.add(top);
+
+  return { scene, camera };
+}
+
+export function createControls(camera, dom) {
+  const controls = new OrbitControls(camera, dom);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.07;
+  controls.maxPolarAngle = Math.PI / 2.05;
+  controls.minDistance = 6;
+  controls.maxDistance = 320;
+  controls.target.set(0, 4, 0);
+  controls.update();
+  return controls;
+}

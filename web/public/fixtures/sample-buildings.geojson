@@ -1,0 +1,26 @@
+{
+  "type": "FeatureCollection",
+  "note": "离线自测样本，模拟 Overture building footprint+height 结构。坐标为经纬度，height 单位米。",
+  "features": [
+    { "type": "Feature", "properties": { "id": "B01", "name": "一号联合厂房", "height": 22 },
+      "geometry": { "type": "Polygon", "coordinates": [[[120.0000,30.0000],[120.0010,30.0000],[120.0010,30.0007],[120.0000,30.0007],[120.0000,30.0000]]] } },
+    { "type": "Feature", "properties": { "id": "B02", "name": "二号生产厂房", "height": 28 },
+      "geometry": { "type": "Polygon", "coordinates": [[[120.0013,30.0000],[120.0026,30.0000],[120.0026,30.0009],[120.0013,30.0009],[120.0013,30.0000]]] } },
+    { "type": "Feature", "properties": { "id": "B03", "name": "三号后处理厂房", "height": 18 },
+      "geometry": { "type": "Polygon", "coordinates": [[[120.0029,30.0001],[120.0040,30.0001],[120.0040,30.0008],[120.0029,30.0008],[120.0029,30.0001]]] } },
+    { "type": "Feature", "properties": { "id": "B04", "name": "动力中心", "height": 16 },
+      "geometry": { "type": "Polygon", "coordinates": [[[120.0000,30.0011],[120.0008,30.0011],[120.0008,30.0017],[120.0000,30.0017],[120.0000,30.0011]]] } },
+    { "type": "Feature", "properties": { "id": "B05", "name": "储能站", "height": 9 },
+      "geometry": { "type": "Polygon", "coordinates": [[[120.0011,30.0012],[120.0018,30.0012],[120.0018,30.0017],[120.0011,30.0017],[120.0011,30.0012]]] } },
+    { "type": "Feature", "properties": { "id": "B06", "name": "综合楼", "height": 34 },
+      "geometry": { "type": "Polygon", "coordinates": [[[120.0021,30.0012],[120.0027,30.0012],[120.0027,30.0019],[120.0021,30.0019],[120.0021,30.0012]]] } },
+    { "type": "Feature", "properties": { "id": "B07", "name": "成品仓库", "height": 14 },
+      "geometry": { "type": "Polygon", "coordinates": [[[120.0030,30.0011],[120.0042,30.0011],[120.0042,30.0018],[120.0030,30.0018],[120.0030,30.0011]]] } },
+    { "type": "Feature", "properties": { "id": "B08", "name": "污水处理站", "height": 8 },
+      "geometry": { "type": "Polygon", "coordinates": [[[120.0001,30.0020],[120.0009,30.0020],[120.0009,30.0025],[120.0001,30.0025],[120.0001,30.0020]]] } },
+    { "type": "Feature", "properties": { "id": "B09", "name": "门卫与配电", "height": 6 },
+      "geometry": { "type": "Polygon", "coordinates": [[[120.0012,30.0021],[120.0017,30.0021],[120.0017,30.0024],[120.0012,30.0024],[120.0012,30.0021]]] } },
+    { "type": "Feature", "properties": { "id": "B10", "name": "研发中试楼", "height": 24 },
+      "geometry": { "type": "Polygon", "coordinates": [[[120.0021,30.0021],[120.0031,30.0021],[120.0031,30.0027],[120.0021,30.0027],[120.0021,30.0021]]] } }
+  ]
+}

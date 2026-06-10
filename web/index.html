@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>数字孪生 · 轻量化跨行业三维平台</title>
+  <!-- layout.css 由 src/main.js 通过 import 引入 (Vite 处理与打包) -->
+</head>
+<body>
+  <!-- 三区控制室布局：窄左栏 + 宽中屏画布 + 窄右栏 + 画布外底部面板 -->
+  <div id="app">
+    <!-- 左栏：层级与图层控制 -->
+    <aside class="side side-left" id="side-left">
+      <button class="side-toggle" data-toggle="side-left" title="折叠/展开">‹</button>
+      <div class="side-body">
+        <div class="brand">
+          <span class="brand-dot"></span>
+          <div><strong>数字孪生平台</strong><small id="renderer-backend">renderer: …</small></div>
+        </div>
+        <section class="card" id="card-levels">
+          <h4>金字塔层级</h4>
+          <div class="stack" id="level-stack">
+            <button data-level="park" class="active">L1 园区宏观</button>
+            <button data-level="building">L2 厂房单体</button>
+            <button data-level="floor">L3 楼层剖切</button>
+            <button data-level="asset">L4 海量设备</button>
+          </div>
+        </section>
+        <section class="card" id="card-layers">
+          <h4>专题图层</h4>
+          <div class="grid3" id="layer-toggles">
+            <button class="active" data-layer="ELECTRICAL">电力</button>
+            <button class="active" data-layer="THERMAL">热网</button>
+            <button class="active" data-layer="ENERGY">能源</button>
+          </div>
+        </section>
+      </div>
+    </aside>
+
+    <!-- 中屏：WebGPU 画布 -->
+    <main class="stage" id="stage">
+      <canvas id="gfx"></canvas>
+      <div class="hud-stat" id="hud-stat">
+        <span>FPS <b id="stat-fps">--</b></span>
+        <span>Draw <b id="stat-draw">--</b></span>
+        <span id="stat-backend">--</span>
+      </div>
+    </main>
+
+    <!-- 右栏：选中信息 / 模型上传 -->
+    <aside class="side side-right" id="side-right">
+      <button class="side-toggle" data-toggle="side-right" title="折叠/展开">›</button>
+      <div class="side-body">
+        <section class="card">
+          <h4>当前选中</h4>
+          <div class="selected" id="selected-card"><span>未选中对象</span></div>
+        </section>
+        <section class="card">
+          <h4>模型迭代</h4>
+          <small class="muted">BIM/CAD → 轻量化 → 槽位绑定替换</small>
+        </section>
+      </div>
+    </aside>
+
+    <!-- 画布外底部面板：选中驱动的参数面板 (Stage 5 填充) -->
+    <section class="dock" id="dock" hidden>
+      <button class="dock-toggle" id="dock-toggle">收起</button>
+      <div class="dock-head" id="dock-head"></div>
+      <div class="dock-grid" id="dock-grid"></div>
+    </section>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
