@@ -5,7 +5,9 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 export function createScene() {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x071013);
-  scene.fog = new THREE.Fog(0x071013, 60, 220);
+  // 雾范围必须与场景尺度/相机距离匹配，否则远端雾色盖住整个园区(黑屏)。
+  // 园区约数百单位、相机可达数百~千单位，故远端放到 4000。
+  scene.fog = new THREE.Fog(0x071013, 800, 4000);
 
   const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 2000);
   camera.position.set(70, 54, 84);
