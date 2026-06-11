@@ -56,7 +56,10 @@
           <div class="selected" id="selected-card"><span>未选中对象</span></div>
         </section>
         <section class="card" id="detail-card" hidden>
-          <h4 id="detail-head">参数</h4>
+          <div class="detail-head-row">
+            <h4 id="detail-head">参数</h4>
+            <button id="add-param" class="mini-btn" title="自定义添加参数">+ 参数</button>
+          </div>
           <div class="detail-list" id="detail-list"></div>
         </section>
         <section class="card">
@@ -67,19 +70,31 @@
       </div>
     </aside>
 
-    <!-- 模型上传入口 (SPEC B4，本阶段仅窗口入口) -->
+    <!-- 数据与模型上传入口 (SPEC B4，可迭代) -->
     <div class="modal" id="upload-modal" hidden>
-      <div class="modal-card">
+      <div class="modal-card wide">
         <button class="modal-close" id="upload-close" title="关闭">×</button>
-        <h3>上传模型 · 槽位绑定替换</h3>
-        <p class="muted">支持 IFC / STEP / glTF / GLB / OBJ / STL。SolidWorks 原生(.sldprt/.sldasm)需先导出 STEP/glTF。</p>
-        <label class="field">目标槽位 (assetCode / slot，可留空按文件名约定)
-          <input type="text" id="upload-slot" placeholder="如 air_compressor_02" />
-        </label>
-        <label class="field">选择模型文件
-          <input type="file" id="upload-file" />
-        </label>
-        <div class="upload-status" id="upload-status">等待选择文件…</div>
+        <h3>数据与模型上传</h3>
+
+        <div class="upload-cat">
+          <h4>① 资产树（CSV / Excel）</h4>
+          <input type="file" id="up-assets" accept=".csv,.xlsx,.xls" />
+          <div class="upload-status" id="st-assets">选择资产台账，系统自动识别字段语义并归一化</div>
+          <div class="semantic-map" id="semantic-map" hidden></div>
+        </div>
+
+        <div class="upload-cat">
+          <h4>② CAD 平面图（楼层底图/厂房轮廓参照）</h4>
+          <input type="file" id="up-cad" accept=".dxf,.dwg,.pdf,.png,.jpg,.jpeg,.svg" />
+          <div class="upload-status" id="st-cad">支持 DXF/DWG/PDF/图片，作为楼层/园区底图参照</div>
+        </div>
+
+        <div class="upload-cat">
+          <h4>③ 三维模型（BIM/Revit/通用，槽位绑定替换）</h4>
+          <input type="text" id="up-slot" placeholder="目标槽位 assetCode（可留空按文件名约定）" />
+          <input type="file" id="up-model" accept=".ifc,.rvt,.step,.stp,.glb,.gltf,.obj,.stl,.sldprt,.sldasm" />
+          <div class="upload-status" id="st-model">IFC/Revit/STEP/glTF → 轻量化 → 单位朝向归一化 → 槽位绑定替换</div>
+        </div>
       </div>
     </div>
 

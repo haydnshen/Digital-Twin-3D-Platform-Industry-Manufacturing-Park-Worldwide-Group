@@ -25,6 +25,19 @@ export function createLabelPanel() {
   let timer = null;
   const staticCache = new Map();
   const liveStore = new Map();
+  const customStore = new Map();          // deviceId -> [[label, value], ...] 用户自定义参数 (SPEC B3 "+")
+
+  // "+" 自定义添加参数：向当前对象追加一条参数 (写入 customStore)
+  document.getElementById('add-param')?.addEventListener('click', () => {
+    if (!current) return;
+    const k = (prompt('参数名称') || '').trim();
+    if (!k) return;
+    const v = (prompt('参数值') || '').trim();
+    const arr = customStore.get(current.deviceId) || [];
+    arr.push([k, v]);
+    customStore.set(current.deviceId, arr);
+    paint();
+  });
 
   function lazyFetchStatic(selection) {
     if (staticCache.has(selection.deviceId)) return staticCache.get(selection.deviceId);
@@ -56,11 +69,12 @@ export function createLabelPanel() {
     if (!current) return;
     const stat = lazyFetchStatic(current).map(([k, v]) => ({ k, v, live: false }));
     const rt = realtimeItems();
+    const custom = (customStore.get(current.deviceId) || []).map(([k, v]) => ({ k, v, custom: true }));
     const src = rt.some((it) => it.live) ? '后端实时 ●' : 'mock';
     head.innerHTML = `参数 · ${current.name || current.deviceId} `
       + `<small class="muted" style="font-weight:400">(${src})</small>`;
-    list.innerHTML = [...stat, ...rt]
-      .map((it) => `<div class="row"><span>${it.k}</span><b class="${it.live ? 'live' : ''}">${it.v}</b></div>`).join('');
+    list.innerHTML = [...stat, ...rt, ...custom]
+      .map((it) => `<div class="row"><span>${it.k}${it.custom ? ' ✎' : ''}</span><b class="${it.live ? 'live' : it.custom ? 'custom' : ''}">${it.v}</b></div>`).join('');
   }
 
   function show(selection) {

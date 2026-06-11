@@ -91,11 +91,16 @@ setupPicking({
   },
 });
 
-// ── stats-gl 帧率/显存覆盖层 ────────────────────────────────────────────────
-const stats = new Stats({ trackGPU: true });
-stats.init(renderer);
-stats.dom.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:20;';
-document.body.appendChild(stats.dom);
+// ── stats-gl 帧率覆盖层 (trackGPU=false 以避免部分浏览器 WebGPU 计时查询异常) ──
+let stats = null;
+try {
+  stats = new Stats({ trackGPU: false });
+  stats.init(renderer);
+  stats.dom.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:20;';
+  document.body.appendChild(stats.dom);
+} catch (e) {
+  console.warn('[stats] init failed, skip overlay:', e.message);
+}
 
 const fpsEl = document.getElementById('stat-fps');
 const drawEl = document.getElementById('stat-draw');
@@ -104,8 +109,9 @@ let fpsT = performance.now();
 
 // ── ResizeObserver：中屏容器尺寸变化(含左右栏折叠)→更新相机与渲染尺寸 ──────
 function resize() {
-  const w = stageEl.clientWidth;
-  const h = stageEl.clientHeight;
+  // stage 测量为 0 时回退到窗口尺寸，避免画布停留在默认 300×150
+  const w = stageEl.clientWidth || window.innerWidth;
+  const h = stageEl.clientHeight || window.innerHeight;
   if (!w || !h) return;
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
@@ -117,11 +123,13 @@ resize();
 initLayout({ onResize: resize });
 
 // ── 主循环 (WebGPU 用 setAnimationLoop，内部处理 async) ─────────────────────
+renderer.render(scene, camera); // 显式首帧，确保即使 rAF 异常也有画面
+
 renderer.setAnimationLoop(() => {
   controls.update();
   renderer.render(scene, camera);
-  stats.update();
 
+  // 先更新 FPS 读数(不依赖 stats，避免 stats 异常影响显示)
   frames += 1;
   const now = performance.now();
   if (now - fpsT > 500) {
@@ -131,6 +139,8 @@ renderer.setAnimationLoop(() => {
     frames = 0;
     fpsT = now;
   }
+
+  if (stats) { try { stats.update(); } catch { /* 忽略 stats 异常 */ } }
 });
 
 // ── DEV 调试句柄 (仅开发模式，便于运行时验证与手动调试) ─────────────────────

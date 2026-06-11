@@ -5,12 +5,19 @@ import { createClayMaterial } from '../materials/clayMaterial.js';
 // 经纬度→局部平面：以包围盒中心为原点，按米/度近似投影 (赤道附近足够，演示用)。
 const M_PER_DEG_LAT = 111320;
 
-export async function buildLevel1Env(url = '/fixtures/sample-buildings.geojson') {
+export async function buildLevel1Env(url = `${import.meta.env.BASE_URL}fixtures/sample-buildings.geojson`) {
   const group = new THREE.Group();
   group.name = 'level1-env';
 
-  const geojson = await fetch(url).then((r) => r.json());
-  const features = geojson.features || [];
+  // 容错拉取：失败也不抛(否则 main.js 顶层 await 中断、渲染循环不启动 → 黑屏)
+  let features = [];
+  try {
+    const res = await fetch(url);
+    if (res.ok) features = (await res.json()).features || [];
+    else console.warn('[level1] geojson fetch not ok:', res.status, url);
+  } catch (e) {
+    console.warn('[level1] geojson fetch failed:', e.message, url);
+  }
 
   // 计算中心经纬度
   let minLon = Infinity, maxLon = -Infinity, minLat = Infinity, maxLat = -Infinity;
@@ -53,8 +60,11 @@ export async function buildLevel1Env(url = '/fixtures/sample-buildings.geojson')
     buildings.push(mesh);
   }
 
-  // 包围盒，供相机框选
-  const bbox = new THREE.Box3().setFromObject(group);
+  // 包围盒，供相机框选；白模为空时给默认盒，避免相机 NaN
+  let bbox = new THREE.Box3().setFromObject(group);
+  if (!buildings.length || !Number.isFinite(bbox.min.x)) {
+    bbox = new THREE.Box3(new THREE.Vector3(-200, 0, -200), new THREE.Vector3(200, 30, 200));
+  }
   return { group, buildings, bbox };
 }
 
