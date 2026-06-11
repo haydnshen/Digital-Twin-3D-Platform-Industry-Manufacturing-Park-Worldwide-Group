@@ -4,11 +4,12 @@ import { pulseInstance } from '../levels/level4-assets.js';
 
 // 拾取：Raycaster 命中 BatchedMesh 取 batchId(=instanceId) → instanceMap 反查 deviceId。
 // 命中 L1/L2 体块则回传建筑信息。onPick(selection) 由上层处理(高亮/面板)。
-export function setupPicking({ renderer, camera, batched, buildings = [], onPick }) {
+export function setupPicking({ renderer, camera, getTargets, onPick }) {
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
 
   function onPointerDown(event) {
+    const { batched, buildings = [] } = getTargets ? getTargets() : {};
     const rect = renderer.domElement.getBoundingClientRect();
     pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
     pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;

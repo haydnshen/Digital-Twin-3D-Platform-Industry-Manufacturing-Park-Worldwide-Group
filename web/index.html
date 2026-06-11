@@ -79,20 +79,23 @@
         <div class="upload-cat">
           <h4>① 资产树（CSV / Excel）</h4>
           <input type="file" id="up-assets" accept=".csv,.xlsx,.xls" />
-          <div class="upload-status" id="st-assets">选择资产台账，系统自动识别字段语义并归一化</div>
           <div class="semantic-map" id="semantic-map" hidden></div>
+          <button class="primary-btn" id="confirm-assets">确认导入并生成白模</button>
+          <div class="upload-status" id="st-assets">选择资产台账，系统自动识别字段语义；确认后按资产树生成白模建筑与设备</div>
         </div>
 
         <div class="upload-cat">
           <h4>② CAD 平面图（楼层底图/厂房轮廓参照）</h4>
           <input type="file" id="up-cad" accept=".dxf,.dwg,.pdf,.png,.jpg,.jpeg,.svg" />
-          <div class="upload-status" id="st-cad">支持 DXF/DWG/PDF/图片，作为楼层/园区底图参照</div>
+          <button class="primary-btn" id="confirm-cad">确认作为地面底图</button>
+          <div class="upload-status" id="st-cad">图片(PNG/JPG/SVG)可直接作为地面底图；DXF/DWG/PDF 需后端转换</div>
         </div>
 
         <div class="upload-cat">
           <h4>③ 三维模型（BIM/Revit/通用，槽位绑定替换）</h4>
           <input type="text" id="up-slot" placeholder="目标槽位 assetCode（可留空按文件名约定）" />
           <input type="file" id="up-model" accept=".ifc,.rvt,.step,.stp,.glb,.gltf,.obj,.stl,.sldprt,.sldasm" />
+          <button class="primary-btn" id="confirm-model">确认提交转换</button>
           <div class="upload-status" id="st-model">IFC/Revit/STEP/glTF → 轻量化 → 单位朝向归一化 → 槽位绑定替换</div>
         </div>
       </div>

@@ -12,6 +12,7 @@ import { createLabelPanel } from './ui/label-panel.js';
 import { FactoryCoreSchema } from './data/schema.js';
 import { initUploadEntry } from './ui/upload.js';
 import { createDataClient } from './data/data-client.js';
+import { buildFromAssetTree } from './levels/from-asset-tree.js';
 
 const canvas = document.getElementById('gfx');
 const stageEl = document.getElementById('stage');
@@ -42,12 +43,50 @@ const level4 = buildLevel4Assets({
 });
 scene.add(level4.mesh);
 
+// 当前场景环境(可被上传的资产树替换)；拾取与图层都读这里
+let env = { group: level1.group, buildings: level1.buildings, batched: level4.mesh };
+let cadPlane = null;
+
 // ── Stage 5 · 画布外标签面板 (选中驱动) ─────────────────────────────────────
 const labelPanel = createLabelPanel();
 const selectedCard = document.getElementById('selected-card');
 
-// 模型上传入口 (SPEC B4，本阶段仅窗口入口)
-initUploadEntry();
+// 资产树上传 → 自动生成白模建筑 + 设备方盒 (真实数据驱动场景)
+function applyAssetTree(text) {
+  const built = buildFromAssetTree(text);
+  if (!built) return null;
+  scene.remove(env.group);
+  if (env.batched) scene.remove(env.batched);
+  env.group?.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+  scene.add(built.group);
+  scene.add(built.batched);
+  env = { group: built.group, buildings: built.buildings, batched: built.batched };
+  fitCameraToBox(camera, controls, built.bbox);
+  labelPanel.onSelect(null);
+  selectedCard.innerHTML = '<span>未选中对象</span>';
+  return built.counts;
+}
+
+// CAD 平面图(图片) → 地面底图参照
+function applyCadImage(file) {
+  if (!/\.(png|jpe?g|svg)$/i.test(file.name)) return false;
+  const url = URL.createObjectURL(file);
+  new THREE.TextureLoader().load(url, (tex) => {
+    if (cadPlane) scene.remove(cadPlane);
+    cadPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(400, 400),
+      new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.65 }),
+    );
+    cadPlane.rotation.x = -Math.PI / 2;
+    cadPlane.position.y = 0.05;
+    scene.add(cadPlane);
+    URL.revokeObjectURL(url);
+  });
+  return true;
+}
+
+// 模型上传入口 (确认按钮 + 回调)
+initUploadEntry({ onAssetTree: applyAssetTree, onCadImage: applyCadImage });
 
 // 实时数据走后端 WebSocket (不直连 EMQX)；命中当前选中设备时刷新面板
 createDataClient({ onTelemetry: (id, data) => labelPanel.pushTelemetry(id, data) });
@@ -81,8 +120,7 @@ function toggleBuildingXray(mesh) {
 setupPicking({
   renderer,
   camera,
-  batched: level4.mesh,
-  buildings: level1.buildings,
+  getTargets: () => ({ batched: env.batched, buildings: env.buildings }),
   onPick: (sel) => {
     if (!sel) { selectedCard.innerHTML = '<span>未选中对象</span>'; labelPanel.onSelect(null); return; }
     selectedCard.innerHTML = `<strong>${sel.name}</strong><br><span>ID: ${sel.deviceId || '--'} · ${sel.type || sel.kind}</span>`;
@@ -146,6 +184,7 @@ renderer.setAnimationLoop(() => {
 if (import.meta.env.DEV) {
   window.__twin = {
     renderer, scene, camera, controls, level1, level4, labelPanel,
+    applyAssetTree, applyCadImage, getEnv: () => env,
     counts: () => ({
       buildings: level1.buildings.length,
       instances: level4.count,
