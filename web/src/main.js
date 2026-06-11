@@ -5,6 +5,10 @@ import { createRenderer } from './core/renderer.js';
 import { createScene, createControls } from './core/scene.js';
 import { initLayout } from './ui/layout.js';
 import { buildLevel1Env, fitCameraToBox } from './levels/level1-env.js';
+import { buildLevel4Assets } from './levels/level4-assets.js';
+import { setupPicking } from './interaction/picking.js';
+import { createXrayMaterial } from './materials/xrayMaterial.js';
+import { createLabelPanel } from './ui/label-panel.js';
 
 const canvas = document.getElementById('gfx');
 const stageEl = document.getElementById('stage');
@@ -24,6 +28,59 @@ scene.add(new THREE.GridHelper(600, 60, 0x2a5f66, 0x163238));
 const level1 = await buildLevel1Env();
 scene.add(level1.group);
 fitCameraToBox(camera, controls, level1.bbox);
+
+// ── Stage 3 · Level 4 海量设备 (BatchedMesh) 铺在园区地面 ────────────────────
+const _size = level1.bbox.getSize(new THREE.Vector3());
+const _center = level1.bbox.getCenter(new THREE.Vector3());
+const level4 = buildLevel4Assets({
+  count: 2000,
+  center: [_center.x, _center.z],
+  extent: Math.max(_size.x, _size.z) * 0.9,
+});
+scene.add(level4.mesh);
+
+// ── Stage 5 · 画布外标签面板 (选中驱动) ─────────────────────────────────────
+const labelPanel = createLabelPanel();
+const selectedCard = document.getElementById('selected-card');
+
+// ── Stage 4 · 厂房 X-Ray 切换 (TSL) + lazy-fetch / dispose ──────────────────
+let xrayActive = null; // { mesh, clay, xray }
+function toggleBuildingXray(mesh) {
+  if (xrayActive && xrayActive.mesh === mesh) {
+    // 还原 + dispose 内部几何 (lazy-dispose)
+    mesh.material = xrayActive.clay;
+    xrayActive.xray.dispose();
+    if (xrayActive.inner) { scene.remove(xrayActive.inner); xrayActive.inner.geometry.dispose(); }
+    xrayActive = null;
+    return;
+  }
+  if (xrayActive) toggleBuildingXray(xrayActive.mesh); // 先还原上一个
+  const clay = mesh.material;
+  const xray = createXrayMaterial(0x63e3eb);
+  mesh.material = xray;
+  // lazy-fetch 内部结构 (此处用占位几何模拟异步加载，离场时 dispose)
+  const inner = new THREE.Mesh(
+    new THREE.BoxGeometry(2, 6, 2),
+    new THREE.MeshBasicMaterial({ color: 0xf2c66d, transparent: true, opacity: 0.85 }),
+  );
+  mesh.getWorldPosition(inner.position);
+  scene.add(inner);
+  xrayActive = { mesh, clay, xray, inner };
+}
+
+// ── Stage 3+5 · 拾取 → 选中卡片 + 标签面板 + 厂房X-Ray ──────────────────────
+setupPicking({
+  renderer,
+  camera,
+  batched: level4.mesh,
+  buildings: level1.buildings,
+  onPick: (sel) => {
+    if (!sel) { selectedCard.innerHTML = '<span>未选中对象</span>'; labelPanel.onSelect(null); return; }
+    selectedCard.innerHTML = `<strong>${sel.name}</strong><br><span>ID: ${sel.deviceId || '--'} · ${sel.type || sel.kind}</span>`;
+    labelPanel.onSelect(sel);
+    if (sel.kind === 'building' && sel.object) toggleBuildingXray(sel.object);
+  },
+});
 
 // ── stats-gl 帧率/显存覆盖层 ────────────────────────────────────────────────
 const stats = new Stats({ trackGPU: true });
