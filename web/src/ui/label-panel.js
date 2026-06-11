@@ -34,7 +34,7 @@ function sparkline(values, w = 120, h = 22, color = '#63e3eb') {
 function gauge(value, max, label, unit, danger) {
   const r = 26, cx = 32, cy = 32, c = 2 * Math.PI * r;
   const frac = Math.max(0, Math.min(1, value / max));
-  const col = danger ? '#ff6b6b' : (frac > 0.8 ? '#ffd166' : '#63e3eb');
+  const col = danger ? '#f87171' : (frac > 0.8 ? '#f59e0b' : '#4ade80');
   return `<svg width="64" height="64" viewBox="0 0 64 64">
     <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="6"/>
     <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${col}" stroke-width="6" stroke-linecap="round"
@@ -88,7 +88,7 @@ export function createLabelPanel() {
     const kpis = m.slice(0, 4).map((x) => {
       const hist = pushHist(x.label, x.value);
       const danger = x.warn && x.value > x.warn;
-      const col = danger ? '#ff6b6b' : '#63e3eb';
+      const col = danger ? '#f87171' : (x.label === '功率' ? '#a78bfa' : '#4ade80');
       return `<div class="kpi ${danger ? 'danger' : ''}">
         <span class="kpi-l">${x.label}</span>
         <b class="kpi-v">${x.value.toFixed(x.value < 10 ? 2 : 0)}<i>${x.unit}</i></b>

@@ -4,10 +4,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 // 暗色工业场景 + 灯光 + 自适应相机。
 export function createScene() {
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x071013);
-  // 雾范围必须与场景尺度/相机距离匹配，否则远端雾色盖住整个园区(黑屏)。
-  // 园区约数百单位、相机可达数百~千单位，故远端放到 4000。
-  scene.fog = new THREE.Fog(0x071013, 800, 4000);
+  scene.background = new THREE.Color(0x14161b);   // 近黑灰，对齐 image-2 风格
+  scene.fog = new THREE.Fog(0x14161b, 800, 4000);
 
   const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 2000);
   camera.position.set(70, 54, 84);
@@ -29,7 +27,7 @@ export function createScene() {
   // 地面(接收阴影)，深色微反差，承托白模
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(4000, 4000),
-    new THREE.MeshStandardMaterial({ color: 0x0a171b, roughness: 0.95, metalness: 0.0 }),
+    new THREE.MeshStandardMaterial({ color: 0x191c22, roughness: 0.96, metalness: 0.0 }),
   );
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.02;

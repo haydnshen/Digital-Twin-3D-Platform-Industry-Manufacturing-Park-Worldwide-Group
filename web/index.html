@@ -17,6 +17,10 @@
           <span class="brand-dot"></span>
           <div><strong>数字孪生平台</strong><small id="renderer-backend">renderer: …</small></div>
         </div>
+        <section class="card" id="card-overview">
+          <h4>园区总览</h4>
+          <div id="overview-body"></div>
+        </section>
         <section class="card" id="card-levels">
           <h4>金字塔层级</h4>
           <div class="stack" id="level-stack">
@@ -45,6 +49,15 @@
         <span>Draw <b id="stat-draw">--</b></span>
         <span id="stat-backend">--</span>
       </div>
+
+      <!-- 左下角搜索：园区地址 / 车间 / 产线 / 设备 → 定位并 45°俯视 -->
+      <div class="searchbox">
+        <div class="sb-input">
+          <span class="sb-ico">⌕</span>
+          <input id="search-input" type="text" placeholder="搜索 园区/车间/产线/设备…" autocomplete="off" />
+        </div>
+        <div class="sb-results" id="search-results"></div>
+      </div>
     </main>
 
     <!-- 右栏：选中信息 / 模型上传 -->
@@ -54,6 +67,10 @@
         <section class="card">
           <h4>当前选中</h4>
           <div class="selected" id="selected-card"><span>未选中对象</span></div>
+        </section>
+        <section class="card" id="card-alarm">
+          <h4>实时告警</h4>
+          <div class="alarm-list" id="alarm-body"></div>
         </section>
         <section class="card" id="detail-card" hidden>
           <div class="detail-head-row">

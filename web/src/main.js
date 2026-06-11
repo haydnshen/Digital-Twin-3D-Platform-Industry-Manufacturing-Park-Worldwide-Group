@@ -1,5 +1,6 @@
 import './ui/layout.css';
 import * as THREE from 'three';
+import { MeshStandardNodeMaterial } from 'three/webgpu';
 import Stats from 'stats-gl';
 import { createRenderer } from './core/renderer.js';
 import { createScene, createControls } from './core/scene.js';
@@ -13,6 +14,8 @@ import { FactoryCoreSchema } from './data/schema.js';
 import { initUploadEntry } from './ui/upload.js';
 import { createDataClient } from './data/data-client.js';
 import { buildFromAssetTree } from './levels/from-asset-tree.js';
+import { initOverview } from './ui/overview.js';
+import { FactoryCoreSchema as Schema } from './data/schema.js';
 
 const canvas = document.getElementById('gfx');
 const stageEl = document.getElementById('stage');
@@ -116,18 +119,76 @@ function toggleBuildingXray(mesh) {
   xrayActive = { mesh, clay, xray, inner };
 }
 
-// ── Stage 3+5 · 拾取 → 选中卡片 + 标签面板 + 厂房X-Ray ──────────────────────
-setupPicking({
-  renderer,
-  camera,
-  getTargets: () => ({ batched: env.batched, buildings: env.buildings }),
-  onPick: (sel) => {
-    if (!sel) { selectedCard.innerHTML = '<span>未选中对象</span>'; labelPanel.onSelect(null); return; }
-    selectedCard.innerHTML = `<strong>${sel.name}</strong><br><span>ID: ${sel.deviceId || '--'} · ${sel.type || sel.kind}</span>`;
-    labelPanel.onSelect(sel);
-    if (sel.kind === 'building' && sel.object) toggleBuildingXray(sel.object);
-  },
+// ── 选中聚焦：其余建筑置灰、设备地毯淡化，凸显选定对象 ─────────────────────
+const dimMat = new MeshStandardNodeMaterial();
+dimMat.color.setHex(0x2a2e35); dimMat.roughness = 0.96; dimMat.transparent = true; dimMat.opacity = 0.4;
+function dimAllBuildingsExcept(except, fadeCarpet) {
+  for (const b of env.buildings) { if (b === except) continue; if (!b.userData._orig) b.userData._orig = b.material; b.material = dimMat; }
+  if (env.batched && env.batched.material) { env.batched.material.transparent = true; env.batched.material.opacity = fadeCarpet ? 0.16 : 1; }
+}
+function clearFocus() {
+  for (const b of env.buildings) { if (b.userData._orig) { b.material = b.userData._orig; b.userData._orig = null; } }
+  if (env.batched && env.batched.material) env.batched.material.opacity = 1;
+}
+
+// ── 相机 45°斜俯视飞向目标 (补间动画) ───────────────────────────────────────
+let camTween = null;
+function flyTo(targetVec, dist) {
+  const dir = new THREE.Vector3(1, 1.25, 1).normalize();
+  camTween = { fromP: camera.position.clone(), toP: targetVec.clone().add(dir.multiplyScalar(dist)), fromT: controls.target.clone(), toT: targetVec.clone(), t: 0 };
+}
+function buildingDist(mesh) {
+  if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+  const s = new THREE.Vector3(); mesh.geometry.boundingBox.getSize(s);
+  return Math.max(s.x, s.y, s.z) * 2.4;
+}
+function flyToInstance(instanceId) {
+  const m = new THREE.Matrix4(); env.batched.getMatrixAt(instanceId, m);
+  flyTo(new THREE.Vector3().setFromMatrixPosition(m), 30);
+}
+
+// ── 统一选中处理 (拾取与搜索共用) ───────────────────────────────────────────
+function handlePick(sel) {
+  clearFocus();
+  if (xrayActive) toggleBuildingXray(xrayActive.mesh);
+  if (!sel) { selectedCard.innerHTML = '<span>未选中对象</span>'; labelPanel.onSelect(null); return; }
+  selectedCard.innerHTML = `<strong>${sel.name}</strong><br><span>ID: ${sel.deviceId || '--'} · ${sel.type || sel.kind}</span>`;
+  labelPanel.onSelect(sel);
+  if (sel.kind === 'building' && sel.object) {
+    dimAllBuildingsExcept(sel.object, true);
+    toggleBuildingXray(sel.object);
+    flyTo(sel.object.position.clone(), buildingDist(sel.object));
+  } else if (sel.kind === 'device') {
+    dimAllBuildingsExcept(null, false);
+    if (sel.instanceId != null) flyToInstance(sel.instanceId);
+  }
+}
+setupPicking({ renderer, camera, getTargets: () => ({ batched: env.batched, buildings: env.buildings }), onPick: handlePick });
+
+// ── 左下角搜索：园区/车间/产线/设备 → 定位并 45°俯视 ────────────────────────
+const sInput = document.getElementById('search-input');
+const sRes = document.getElementById('search-results');
+function searchIndex() {
+  const items = env.buildings.map((b) => ({ label: b.userData.name || b.userData.assetCode, id: b.userData.assetCode, kind: '建筑/车间', object: b }));
+  Schema.instanceMap.forEach((meta, instId) => items.push({ label: meta.deviceId, id: meta.deviceId, kind: '设备', instanceId: instId, type: meta.type }));
+  return items;
+}
+sInput?.addEventListener('input', () => {
+  const q = sInput.value.trim().toLowerCase();
+  if (!q) { sRes.innerHTML = ''; return; }
+  const hits = searchIndex().filter((it) => String(it.label).toLowerCase().includes(q) || String(it.id).toLowerCase().includes(q)).slice(0, 8);
+  sRes.innerHTML = hits.map((h, i) => `<div class="sb-item" data-i="${i}"><b>${h.label}</b><span>${h.kind}</span></div>`).join('');
+  [...sRes.children].forEach((el, i) => {
+    el.onclick = () => {
+      const h = hits[i]; sInput.value = h.label; sRes.innerHTML = '';
+      if (h.object) handlePick({ kind: 'building', name: h.label, deviceId: h.id, object: h.object });
+      else handlePick({ kind: 'device', name: h.label, deviceId: h.id, type: h.type, instanceId: h.instanceId });
+    };
+  });
 });
+
+// 园区总览 + 实时告警
+initOverview();
 
 // ── stats-gl 帧率覆盖层 (trackGPU=false 以避免部分浏览器 WebGPU 计时查询异常) ──
 let stats = null;
@@ -168,6 +229,13 @@ initLayout({ onResize: resize, onLevel: handleLevel });
 renderer.render(scene, camera); // 显式首帧，确保即使 rAF 异常也有画面
 
 renderer.setAnimationLoop(() => {
+  if (camTween) {
+    camTween.t = Math.min(1, camTween.t + 0.045);
+    const k = camTween.t < 0.5 ? 2 * camTween.t * camTween.t : 1 - Math.pow(-2 * camTween.t + 2, 2) / 2; // easeInOut
+    camera.position.lerpVectors(camTween.fromP, camTween.toP, k);
+    controls.target.lerpVectors(camTween.fromT, camTween.toT, k);
+    if (camTween.t >= 1) camTween = null;
+  }
   controls.update();
   renderer.render(scene, camera);
 
