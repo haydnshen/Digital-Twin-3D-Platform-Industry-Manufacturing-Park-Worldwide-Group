@@ -12,13 +12,30 @@ export function createScene() {
   const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 2000);
   camera.position.set(70, 54, 84);
 
-  scene.add(new THREE.HemisphereLight(0xdffbff, 0x0c1a1e, 1.3));
-  const key = new THREE.DirectionalLight(0xffffff, 1.6);
-  key.position.set(80, 110, 50);
+  // 专业布光：半球环境光 + 主光(投影) + 冷色补光
+  scene.add(new THREE.HemisphereLight(0xdff0f4, 0x0a161a, 1.1));
+  const key = new THREE.DirectionalLight(0xffffff, 2.2);
+  key.position.set(180, 260, 120);
+  key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048);
+  key.shadow.bias = -0.0004;
+  const sc = key.shadow.camera;
+  sc.near = 10; sc.far = 1400; sc.left = -500; sc.right = 500; sc.top = 500; sc.bottom = -500;
   scene.add(key);
-  const top = new THREE.PointLight(0x9fe9ef, 0.5);
-  top.position.set(0, 90, 0);
-  scene.add(top);
+  const fill = new THREE.DirectionalLight(0x63e3eb, 0.35);
+  fill.position.set(-160, 80, -120);
+  scene.add(fill);
+
+  // 地面(接收阴影)，深色微反差，承托白模
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(4000, 4000),
+    new THREE.MeshStandardMaterial({ color: 0x0a171b, roughness: 0.95, metalness: 0.0 }),
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = -0.02;
+  ground.receiveShadow = true;
+  ground.name = 'ground';
+  scene.add(ground);
 
   return { scene, camera };
 }

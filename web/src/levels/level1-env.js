@@ -49,6 +49,8 @@ export async function buildLevel1Env(url = `${import.meta.env.BASE_URL}fixtures/
     geo.rotateX(-Math.PI / 2);
 
     const mesh = new THREE.Mesh(geo, clay);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
     mesh.userData = { level: 'L1', kind: 'building', assetCode: f.properties?.id, name: f.properties?.name };
     // 体块轮廓线增强白模可读性
     const edges = new THREE.LineSegments(

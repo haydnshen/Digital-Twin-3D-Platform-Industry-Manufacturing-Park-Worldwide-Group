@@ -26,6 +26,8 @@ export function buildLevel4Assets(opts = {}) {
   const cap = Math.max(devices.length, 1);
   const batched = new THREE.BatchedMesh(cap, totalVerts + 64, totalIndex + 128, material);
   batched.name = 'level4-assets';
+  batched.castShadow = true;
+  batched.receiveShadow = true;
   const geoIds = geoms.map((g) => batched.addGeometry(g));
 
   const m = new THREE.Matrix4();

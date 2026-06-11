@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { WebGPURenderer } from 'three/webgpu';
 
 // 渲染内核：WebGPU 优先，自动回退 WebGL2 (SPEC B0)。
@@ -5,6 +6,11 @@ import { WebGPURenderer } from 'three/webgpu';
 export async function createRenderer(canvas, { forceWebGL = false } = {}) {
   const renderer = new WebGPURenderer({ canvas, antialias: true, forceWebGL });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  // 电影级色调映射 + 柔和阴影 (最佳实践观感)
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   await renderer.init();
 
   const isWebGPU = !!(renderer.backend && renderer.backend.isWebGPUBackend);

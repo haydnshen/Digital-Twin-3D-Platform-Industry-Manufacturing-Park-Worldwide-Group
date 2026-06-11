@@ -130,6 +130,8 @@ export function buildFromAssetTree(text) {
   for (const b of layout.buildings) {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(b.size[0], b.size[1], b.size[2]), clay);
     mesh.position.set(b.pos[0], b.size[1] / 2, b.pos[2]);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
     mesh.userData = { level: 'L1', kind: 'building', assetCode: b.code, name: b.name };
     mesh.add(new THREE.LineSegments(
       new THREE.EdgesGeometry(mesh.geometry),
