@@ -132,3 +132,11 @@ canvas { display: block; }
 .map-row span { font-size: var(--fs-xs); color: var(--text); }
 .map-row b { font-size: var(--fs-xs); font-weight: 600; }
 .map-row b.ok { color: var(--good); } .map-row b.extra { color: var(--gold); }
+
+/* 电影级暗角 + 顶部微光，提升景深与氛围 */
+.stage::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 4;
+  background:
+    radial-gradient(130% 100% at 50% 32%, transparent 52%, rgba(2,8,10,.58) 100%),
+    linear-gradient(180deg, rgba(99,227,235,.05), transparent 18%);
+}

@@ -37,9 +37,9 @@ fitCameraToBox(camera, controls, level1.bbox);
 const _size = level1.bbox.getSize(new THREE.Vector3());
 const _center = level1.bbox.getCenter(new THREE.Vector3());
 const level4 = buildLevel4Assets({
-  count: 2000,
+  count: 1200,
   center: [_center.x, _center.z],
-  extent: Math.max(_size.x, _size.z) * 0.9,
+  extent: Math.max(_size.x, _size.z) * 0.62,
 });
 scene.add(level4.mesh);
 
@@ -157,7 +157,12 @@ function resize() {
 new ResizeObserver(resize).observe(stageEl);
 resize();
 
-initLayout({ onResize: resize });
+// 层级联动：宏观(L1/L2)隐藏海量设备碎块，下钻(L3/L4)才显示，宏观视图更干净
+function handleLevel(level) {
+  const showDevices = level === 'floor' || level === 'asset';
+  if (env.batched) env.batched.visible = showDevices;
+}
+initLayout({ onResize: resize, onLevel: handleLevel });
 
 // ── 主循环 (WebGPU 用 setAnimationLoop，内部处理 async) ─────────────────────
 renderer.render(scene, camera); // 显式首帧，确保即使 rAF 异常也有画面

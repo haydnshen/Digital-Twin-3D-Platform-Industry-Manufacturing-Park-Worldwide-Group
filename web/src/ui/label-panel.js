@@ -13,7 +13,7 @@ const METRICS = [
   { label: '功率', unit: 'kW', min: 0, max: 300, warn: 240, gen: () => 15 + Math.random() * 260 },
   { label: '温度', unit: '℃', min: 0, max: 120, warn: 90, gen: () => 24 + Math.random() * 50 },
   { label: '电流', unit: 'A', min: 0, max: 500, warn: 420, gen: () => 80 + Math.random() * 360 },
-  { label: '振动', unit: 'mm/s', min: 0, max: 8, warn: 4.5, gen: () => 0.6 + Math.random() * 4 },
+  { label: '流量', unit: 'm³/h', min: 0, max: 200, warn: 180, gen: () => 12 + Math.random() * 180 },
   { label: '压力', unit: 'MPa', min: 0, max: 1.6, warn: 1.2, gen: () => 0.4 + Math.random() * 1 },
   { label: '转速', unit: 'rpm', min: 0, max: 3600, warn: 3200, gen: () => 800 + Math.random() * 2600 },
 ];

@@ -55,7 +55,7 @@ export async function buildLevel1Env(url = `${import.meta.env.BASE_URL}fixtures/
     // 体块轮廓线增强白模可读性
     const edges = new THREE.LineSegments(
       new THREE.EdgesGeometry(geo),
-      new THREE.LineBasicMaterial({ color: 0x9adce0, transparent: true, opacity: 0.35 }),
+      new THREE.LineBasicMaterial({ color: 0x63e3eb, transparent: true, opacity: 0.5 }),
     );
     mesh.add(edges);
     group.add(mesh);

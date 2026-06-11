@@ -8,7 +8,7 @@ export async function createRenderer(canvas, { forceWebGL = false } = {}) {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   // 电影级色调映射 + 柔和阴影 (最佳实践观感)
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
+  renderer.toneMappingExposure = 0.92;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   await renderer.init();

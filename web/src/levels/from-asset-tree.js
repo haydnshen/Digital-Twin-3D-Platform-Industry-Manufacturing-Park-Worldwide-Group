@@ -135,7 +135,7 @@ export function buildFromAssetTree(text) {
     mesh.userData = { level: 'L1', kind: 'building', assetCode: b.code, name: b.name };
     mesh.add(new THREE.LineSegments(
       new THREE.EdgesGeometry(mesh.geometry),
-      new THREE.LineBasicMaterial({ color: 0x9adce0, transparent: true, opacity: 0.35 }),
+      new THREE.LineBasicMaterial({ color: 0x63e3eb, transparent: true, opacity: 0.5 }),
     ));
     group.add(mesh);
     buildings.push(mesh);

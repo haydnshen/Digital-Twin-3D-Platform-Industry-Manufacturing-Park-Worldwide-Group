@@ -13,8 +13,8 @@ export function createScene() {
   camera.position.set(70, 54, 84);
 
   // 专业布光：半球环境光 + 主光(投影) + 冷色补光
-  scene.add(new THREE.HemisphereLight(0xdff0f4, 0x0a161a, 1.1));
-  const key = new THREE.DirectionalLight(0xffffff, 2.2);
+  scene.add(new THREE.HemisphereLight(0xbfe6ee, 0x0c1a20, 1.35));
+  const key = new THREE.DirectionalLight(0xeaf6ff, 1.55);   // 柔化主光，顶部不过曝
   key.position.set(180, 260, 120);
   key.castShadow = true;
   key.shadow.mapSize.set(2048, 2048);
