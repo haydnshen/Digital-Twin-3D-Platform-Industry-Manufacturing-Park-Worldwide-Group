@@ -10,6 +10,8 @@ const helmet = require('helmet');
 const morgan = require('morgan');
 const { Pool } = require('pg');
 const mqtt = require('mqtt');
+const http = require('http');
+const { WebSocketServer } = require('ws');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -36,6 +38,10 @@ app.use(express.json({ limit: '5mb' }));
 // 静态托管前端 (容器内 /app/public；本地开发回退 ../frontend)
 const frontendPath = process.env.FRONTEND_PATH || path.join(__dirname, 'public');
 app.use(express.static(frontendPath));
+
+// 路线A 前端构建产物挂在 /twin (不影响 / 的旧 demo 与 /templates)
+const webDist = process.env.WEB_DIST || path.join(__dirname, '..', 'web', 'dist');
+app.use('/twin', express.static(webDist));
 
 // ==========================================================================
 // PostgreSQL Pool
@@ -288,6 +294,16 @@ async function ensureDeviceAsset(client, assetCode) {
     `, [genId('asset'), assetCode]);
 }
 
+// ── WebSocket 遥测广播：前端经后端取实时(不直连 EMQX，避免暴露 MQTT 凭证) ──
+const httpServer = http.createServer(app);
+const wss = new WebSocketServer({ server: httpServer, path: '/ws/telemetry' });
+function broadcastTelemetry(obj) {
+    const msg = JSON.stringify(obj);
+    for (const c of wss.clients) {
+        if (c.readyState === 1) { try { c.send(msg); } catch { /* ignore */ } }
+    }
+}
+
 mqttClient.on('message', async (topic, message) => {
     let payload;
     try {
@@ -315,6 +331,9 @@ mqttClient.on('message', async (topic, message) => {
         for (const [k, v] of Object.entries(payload)) if (!ignore.has(k)) collect(k, v, payload.raw?.[k]);
     }
     if (Object.keys(metrics).length === 0) return;
+
+    // 实时广播给前端 (低延迟，先于入库)
+    broadcastTelemetry({ type: 'telemetry', data: { deviceId, metrics, ts: payload.timestamp || payload.ts || new Date().toISOString() } });
 
     const ts = payload.timestamp || payload.ts || new Date().toISOString();
     const client = await pool.connect();
@@ -930,7 +949,10 @@ async function start() {
     await ensureMqttUsers();
     await refreshThresholdCache();
     setInterval(refreshThresholdCache, 60_000).unref();
-    app.listen(PORT, () => console.log(`[Server] Listening on port ${PORT}`));
+    httpServer.listen(PORT, () => {
+        console.log(`[Server] Listening on port ${PORT}`);
+        console.log(`[WS] Telemetry relay at ws://localhost:${PORT}/ws/telemetry`);
+    });
 }
 start();
 

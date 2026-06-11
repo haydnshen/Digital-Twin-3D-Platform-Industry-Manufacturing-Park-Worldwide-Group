@@ -25,9 +25,13 @@ export function createControls(camera, dom) {
   const controls = new OrbitControls(camera, dom);
   controls.enableDamping = true;
   controls.dampingFactor = 0.07;
-  controls.maxPolarAngle = Math.PI / 2.05;
-  controls.minDistance = 6;
-  controls.maxDistance = 320;
+  controls.enableZoom = true;            // 滚轮缩放
+  controls.zoomToCursor = true;          // 朝光标缩放，体验更顺
+  controls.enableRotate = true;
+  controls.enablePan = true;
+  controls.minDistance = 2;              // 放开缩放范围(原 6~320 太窄)
+  controls.maxDistance = 4000;
+  controls.maxPolarAngle = Math.PI;      // 360° 自由旋转(含俯视/仰视)
   controls.target.set(0, 4, 0);
   controls.update();
   return controls;

@@ -55,19 +55,34 @@
           <h4>当前选中</h4>
           <div class="selected" id="selected-card"><span>未选中对象</span></div>
         </section>
+        <section class="card" id="detail-card" hidden>
+          <h4 id="detail-head">参数</h4>
+          <div class="detail-list" id="detail-list"></div>
+        </section>
         <section class="card">
           <h4>模型迭代</h4>
           <small class="muted">BIM/CAD → 轻量化 → 槽位绑定替换</small>
+          <button id="open-upload" class="primary-btn">上传模型</button>
         </section>
       </div>
     </aside>
 
-    <!-- 画布外底部面板：选中驱动的参数面板 (Stage 5 填充) -->
-    <section class="dock" id="dock" hidden>
-      <button class="dock-toggle" id="dock-toggle">收起</button>
-      <div class="dock-head" id="dock-head"></div>
-      <div class="dock-grid" id="dock-grid"></div>
-    </section>
+    <!-- 模型上传入口 (SPEC B4，本阶段仅窗口入口) -->
+    <div class="modal" id="upload-modal" hidden>
+      <div class="modal-card">
+        <button class="modal-close" id="upload-close" title="关闭">×</button>
+        <h3>上传模型 · 槽位绑定替换</h3>
+        <p class="muted">支持 IFC / STEP / glTF / GLB / OBJ / STL。SolidWorks 原生(.sldprt/.sldasm)需先导出 STEP/glTF。</p>
+        <label class="field">目标槽位 (assetCode / slot，可留空按文件名约定)
+          <input type="text" id="upload-slot" placeholder="如 air_compressor_02" />
+        </label>
+        <label class="field">选择模型文件
+          <input type="file" id="upload-file" />
+        </label>
+        <div class="upload-status" id="upload-status">等待选择文件…</div>
+      </div>
+    </div>
+
   </div>
 
   <script type="module" src="/src/main.js"></script>

@@ -94,11 +94,15 @@ services:
       - SEED_PASSWORD=${SEED_PASSWORD}
       # 启动时执行的 schema/seed (单一数据源 / 幂等迁移)
       - DB_INIT_SQL=/app/db/init.sql
+      # 路线A 前端构建产物路径 (托管在 /twin)
+      - WEB_DIST=/app/web-dist
     volumes:
       # 将本地 frontend 目录挂载到容器的 /app/public，供 Express 静态托管
       - ./frontend:/app/public:ro
       # 将 db 目录挂载进后端，使其启动时可执行 init.sql
       - ./db:/app/db:ro
+      # 路线A 前端构建产物 (vite build 输出) 挂到 /twin
+      - ./web/dist:/app/web-dist:ro
     depends_on:
       emqx:
         condition: service_healthy

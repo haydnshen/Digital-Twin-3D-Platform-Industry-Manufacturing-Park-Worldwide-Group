@@ -9,6 +9,9 @@ import { buildLevel4Assets } from './levels/level4-assets.js';
 import { setupPicking } from './interaction/picking.js';
 import { createXrayMaterial } from './materials/xrayMaterial.js';
 import { createLabelPanel } from './ui/label-panel.js';
+import { FactoryCoreSchema } from './data/schema.js';
+import { initUploadEntry } from './ui/upload.js';
+import { createDataClient } from './data/data-client.js';
 
 const canvas = document.getElementById('gfx');
 const stageEl = document.getElementById('stage');
@@ -42,6 +45,12 @@ scene.add(level4.mesh);
 // ── Stage 5 · 画布外标签面板 (选中驱动) ─────────────────────────────────────
 const labelPanel = createLabelPanel();
 const selectedCard = document.getElementById('selected-card');
+
+// 模型上传入口 (SPEC B4，本阶段仅窗口入口)
+initUploadEntry();
+
+// 实时数据走后端 WebSocket (不直连 EMQX)；命中当前选中设备时刷新面板
+createDataClient({ onTelemetry: (id, data) => labelPanel.pushTelemetry(id, data) });
 
 // ── Stage 4 · 厂房 X-Ray 切换 (TSL) + lazy-fetch / dispose ──────────────────
 let xrayActive = null; // { mesh, clay, xray }
@@ -123,3 +132,18 @@ renderer.setAnimationLoop(() => {
     fpsT = now;
   }
 });
+
+// ── DEV 调试句柄 (仅开发模式，便于运行时验证与手动调试) ─────────────────────
+if (import.meta.env.DEV) {
+  window.__twin = {
+    renderer, scene, level1, level4, labelPanel,
+    counts: () => ({
+      buildings: level1.buildings.length,
+      instances: level4.count,
+      instanceMap: FactoryCoreSchema.instanceMap.size,
+      drawCalls: renderer.info.render.drawCalls,
+      fps: Number(document.getElementById('stat-fps').textContent) || 0,
+      backend: document.getElementById('stat-backend').textContent,
+    }),
+  };
+}

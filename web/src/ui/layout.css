@@ -1,20 +1,8 @@
 /* ==========================================================================
- * 三区控制室布局 (SPEC B5)：窄可收起左右栏 + 宽中屏画布 + 画布外底部面板
- * 字体：更纱黑体 (Sarasa Gothic / Mono)，缺失时回退系统等宽，保证 1/l/I/0/O 可分辨。
- * 字号全局统一并缩小，与窄栏协调。
+ * 三区控制室布局 (SPEC B5)：窄可收起左右栏 + 宽中屏画布 + 右侧竖向参数列表
+ * 字体：优先本机更纱黑体(若已安装)，否则回退最接近的系统字体(微软雅黑/Cascadia/Consolas)，
+ *       不再下载 woff2。全局字号整体缩小。
  * ========================================================================== */
-
-/* 更纱字体：若 public/fonts 提供则启用，否则回退 (字体文件按需放入，缺失不影响布局) */
-@font-face {
-  font-family: "Sarasa Gothic SC";
-  src: local("Sarasa Gothic SC"), url("/fonts/sarasa-gothic-sc-regular.woff2") format("woff2");
-  font-display: swap;
-}
-@font-face {
-  font-family: "Sarasa Mono SC";
-  src: local("Sarasa Mono SC"), url("/fonts/sarasa-mono-sc-regular.woff2") format("woff2");
-  font-display: swap;
-}
 
 :root {
   --bg: #071013;
@@ -28,9 +16,10 @@
   --gold: #f2c66d;
   --good: #7fdc9b;
   --bad: #ff6b6b;
-  --side-w: 200px;
-  --rail-w: 34px;
-  --font-ui: "Sarasa Gothic SC", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  --side-w: 196px;
+  --rail-w: 30px;
+  /* 本机最接近 Sarasa 的字体栈 (无下载) */
+  --font-ui: "Sarasa Gothic SC", "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
   --font-mono: "Sarasa Mono SC", "Cascadia Code", "Consolas", ui-monospace, monospace;
 }
 
@@ -40,17 +29,16 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-ui);
-  font-size: 12px;
+  font-size: 9px;           /* 整体缩小 */
   line-height: 1.4;
 }
 button { font: inherit; color: inherit; cursor: pointer; }
 canvas { display: block; }
 .muted { color: var(--muted); }
 
-/* 三区栅格：左栏 / 中屏 / 右栏；栏折叠时列宽变为图标细条 */
+/* 三区栅格 */
 #app {
-  position: fixed;
-  inset: 0;
+  position: fixed; inset: 0;
   display: grid;
   grid-template-columns: var(--side-w) 1fr var(--side-w);
   transition: grid-template-columns .18s ease;
@@ -61,85 +49,102 @@ canvas { display: block; }
 
 /* 侧栏 */
 .side {
-  position: relative;
-  height: 100%;
-  overflow: hidden auto;
+  position: relative; height: 100%; overflow: hidden auto;
   background: linear-gradient(180deg, var(--panel-2), var(--panel));
   border-right: 1px solid var(--line);
 }
 .side-right { border-right: none; border-left: 1px solid var(--line); }
-.side-body { display: grid; gap: 8px; padding: 12px 8px; }
+.side-body { display: grid; gap: 7px; padding: 10px 7px; }
 .left-collapsed .side-left .side-body,
 .right-collapsed .side-right .side-body { display: none; }
 
 .side-toggle {
-  position: absolute;
-  top: 6px;
-  height: 22px;
-  width: 22px;
-  padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: rgba(255, 255, 255, .05);
-  color: var(--muted);
+  position: absolute; top: 6px; height: 19px; width: 19px; padding: 0;
+  border: 1px solid var(--line); border-radius: 6px;
+  background: rgba(255, 255, 255, .05); color: var(--muted); font-size: 10px;
 }
 .side-left .side-toggle { right: 6px; }
 .side-right .side-toggle { left: 6px; }
 
-.brand { display: flex; align-items: center; gap: 8px; padding: 4px 2px 8px; }
-.brand strong { display: block; font-size: 13px; }
-.brand small { display: block; color: var(--muted); font-size: 10px; font-family: var(--font-mono); }
+.brand { display: flex; align-items: center; gap: 7px; padding: 3px 2px 7px; }
+.brand strong { display: block; font-size: 10px; }
+.brand small { display: block; color: var(--muted); font-size: 7px; font-family: var(--font-mono); }
 .brand-dot {
-  width: 11px; height: 11px; border-radius: 50%;
+  width: 9px; height: 9px; border-radius: 50%;
   background: var(--cyan);
-  box-shadow: 0 0 0 6px rgba(99, 227, 235, .1), 0 0 18px rgba(99, 227, 235, .7);
+  box-shadow: 0 0 0 5px rgba(99, 227, 235, .1), 0 0 14px rgba(99, 227, 235, .7);
 }
 
-.card { border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, .04); padding: 8px; }
-.card h4 { margin: 0 0 6px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--cyan); }
-.stack { display: grid; gap: 5px; }
+.card { border: 1px solid var(--line); border-radius: 9px; background: rgba(255, 255, 255, .04); padding: 7px; }
+.card[hidden] { display: none; }
+.card h4 { margin: 0 0 5px; font-size: 8px; letter-spacing: .08em; text-transform: uppercase; color: var(--cyan); }
+.stack { display: grid; gap: 4px; }
 .stack button, .grid3 button {
-  border: 1px solid var(--line); border-radius: 8px;
+  border: 1px solid var(--line); border-radius: 7px;
   background: rgba(255, 255, 255, .05); color: #c7dddd;
-  min-height: 28px; text-align: left; padding: 5px 8px;
+  min-height: 24px; text-align: left; padding: 4px 7px; font-size: 9px;
 }
-.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
-.grid3 button { text-align: center; padding: 5px 4px; font-size: 11px; }
+.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.grid3 button { text-align: center; padding: 4px 3px; font-size: 8px; }
 .stack button.active, .grid3 button.active {
   color: #061014; border-color: var(--line-2);
   background: linear-gradient(135deg, var(--cyan), #b5f5f7);
 }
-.selected { font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+.selected { font-family: var(--font-mono); font-size: 8px; color: var(--muted); line-height: 1.5; }
+
+/* 右侧竖向参数列表 (替代底部面板) */
+.detail-list { display: grid; gap: 3px; max-height: calc(100vh - 230px); overflow: auto; }
+.detail-list .row {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
+  padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+  background: rgba(255, 255, 255, .035);
+}
+.detail-list .row span { color: var(--muted); font-size: 8px; }
+.detail-list .row b { font-family: var(--font-mono); font-size: 9px; color: var(--text); font-weight: 600; }
+.detail-list .row b.live { color: var(--good); }
 
 /* 中屏 */
 .stage { position: relative; height: 100%; min-width: 0; }
 .stage canvas { width: 100%; height: 100%; }
 .hud-stat {
-  position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
-  display: flex; gap: 14px;
-  padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px;
-  background: var(--panel); font-family: var(--font-mono); font-size: 10px; color: var(--muted);
+  position: absolute; top: 7px; left: 50%; transform: translateX(-50%);
+  display: flex; gap: 12px; padding: 3px 10px;
+  border: 1px solid var(--line); border-radius: 999px;
+  background: var(--panel); font-family: var(--font-mono); font-size: 8px; color: var(--muted);
 }
 .hud-stat b { color: var(--text); }
 
-/* 画布外底部参数面板 (Stage 5) */
-.dock {
-  position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);
-  width: min(900px, calc(100vw - 460px));
-  border: 1px solid var(--line); border-radius: 14px;
+/* 模型上传入口按钮 + 模态窗口 (SPEC B4) */
+.primary-btn {
+  margin-top: 6px; width: 100%; min-height: 24px;
+  border: 1px solid var(--line-2); border-radius: 7px;
+  color: #061014; font-weight: 700; font-size: 9px;
+  background: linear-gradient(135deg, var(--gold), #fff1b6);
+}
+.modal {
+  position: fixed; inset: 0; z-index: 30;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(3, 8, 10, .6); backdrop-filter: blur(4px);
+}
+.modal[hidden] { display: none; }
+.modal-card {
+  position: relative; width: min(380px, calc(100vw - 32px));
+  border: 1px solid var(--line-2); border-radius: 12px;
   background: linear-gradient(180deg, var(--panel-2), var(--panel));
-  backdrop-filter: blur(14px);
-  padding: 10px 12px; z-index: 12;
+  padding: 14px; display: grid; gap: 9px;
 }
-.dock[hidden] { display: none; }
-.dock.collapsed .dock-grid { display: none; }
-.dock-toggle {
-  position: absolute; right: 10px; top: 8px;
-  height: 22px; padding: 0 9px; border: 1px solid var(--line-2); border-radius: 999px;
-  color: #061014; background: linear-gradient(135deg, var(--cyan), #b5f5f7); font-size: 10px; font-weight: 700;
+.modal-card h3 { margin: 0; font-size: 11px; color: var(--cyan); }
+.modal-card p { margin: 0; font-size: 8px; }
+.modal-close {
+  position: absolute; right: 9px; top: 7px; width: 22px; height: 22px;
+  border: 1px solid var(--line); border-radius: 6px; background: rgba(255,255,255,.05); color: var(--muted);
 }
-.dock-head { margin-right: 80px; margin-bottom: 8px; }
-.dock-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
-.dock-grid .item { border: 1px solid var(--line); border-radius: 8px; padding: 6px; background: rgba(255, 255, 255, .04); }
-.dock-grid .item span { display: block; color: var(--muted); font-size: 10px; }
-.dock-grid .item b { display: block; margin-top: 3px; font-family: var(--font-mono); font-size: 12px; }
+.field { display: grid; gap: 3px; font-size: 8px; color: var(--muted); }
+.field input {
+  min-height: 24px; padding: 5px; color: var(--text); font-size: 9px;
+  border: 1px solid var(--line); border-radius: 7px; background: rgba(0,0,0,.2);
+}
+.upload-status {
+  min-height: 36px; padding: 7px; font-size: 8px; line-height: 1.5;
+  border: 1px solid var(--line); border-radius: 7px; background: rgba(255,255,255,.04);
+}
