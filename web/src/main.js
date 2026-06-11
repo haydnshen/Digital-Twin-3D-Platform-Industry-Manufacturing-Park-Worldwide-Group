@@ -109,10 +109,9 @@ let fpsT = performance.now();
 
 // ── ResizeObserver：中屏容器尺寸变化(含左右栏折叠)→更新相机与渲染尺寸 ──────
 function resize() {
-  // stage 测量为 0 时回退到窗口尺寸，避免画布停留在默认 300×150
-  const w = stageEl.clientWidth || window.innerWidth;
-  const h = stageEl.clientHeight || window.innerHeight;
-  if (!w || !h) return;
+  // 多级兜底，保证 w/h 永远 ≥1，绝不产生 aspect=0 的退化投影(导致全黑)
+  const w = stageEl.clientWidth || window.innerWidth || 1280;
+  const h = stageEl.clientHeight || window.innerHeight || 720;
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   renderer.setSize(w, h, false);
@@ -146,7 +145,7 @@ renderer.setAnimationLoop(() => {
 // ── DEV 调试句柄 (仅开发模式，便于运行时验证与手动调试) ─────────────────────
 if (import.meta.env.DEV) {
   window.__twin = {
-    renderer, scene, level1, level4, labelPanel,
+    renderer, scene, camera, controls, level1, level4, labelPanel,
     counts: () => ({
       buildings: level1.buildings.length,
       instances: level4.count,
