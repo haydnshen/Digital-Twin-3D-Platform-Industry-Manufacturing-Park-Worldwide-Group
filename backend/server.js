@@ -37,10 +37,12 @@ app.use(express.json({ limit: '5mb' }));
 
 // 静态托管前端 (容器内 /app/public；本地开发回退 ../frontend)
 const frontendPath = process.env.FRONTEND_PATH || path.join(__dirname, 'public');
-app.use(express.static(frontendPath));
-
-// 路线A 前端构建产物挂在 /twin (不影响 / 的旧 demo 与 /templates)
 const webDist = process.env.WEB_DIST || path.join(__dirname, '..', 'web', 'dist');
+
+// 导入模板仍由旧 frontend/templates 提供
+app.use('/templates', express.static(path.join(frontendPath, 'templates')));
+// 根路径 / 直接托管新版前端(web/dist)；/twin 保留为兼容别名。旧版 frontend/ 已退役。
+app.use(express.static(webDist));
 app.use('/twin', express.static(webDist));
 
 // ==========================================================================
@@ -953,7 +955,7 @@ app.patch('/api/workorders/:id', wrap(async (req, res) => {
 // ==========================================================================
 // 前端 SPA 回退
 // ==========================================================================
-app.get('*', (req, res) => res.sendFile(path.join(frontendPath, 'index.html')));
+app.get('*', (req, res) => res.sendFile(path.join(webDist, 'index.html')));
 
 // ==========================================================================
 // 启动与优雅退出
