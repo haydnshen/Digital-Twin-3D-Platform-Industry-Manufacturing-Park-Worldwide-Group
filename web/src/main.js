@@ -234,9 +234,11 @@ renderer.setAnimationLoop(() => {
     const k = camTween.t < 0.5 ? 2 * camTween.t * camTween.t : 1 - Math.pow(-2 * camTween.t + 2, 2) / 2; // easeInOut
     camera.position.lerpVectors(camTween.fromP, camTween.toP, k);
     controls.target.lerpVectors(camTween.fromT, camTween.toT, k);
+    camera.lookAt(controls.target);          // 补间期间手动对准目标(避免 controls 覆盖→不居中)
     if (camTween.t >= 1) camTween = null;
+  } else {
+    controls.update();                       // 仅非补间时让 controls 接管
   }
-  controls.update();
   renderer.render(scene, camera);
 
   // 先更新 FPS 读数(不依赖 stats，避免 stats 异常影响显示)

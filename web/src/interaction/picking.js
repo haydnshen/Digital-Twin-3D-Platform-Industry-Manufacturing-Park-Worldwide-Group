@@ -2,20 +2,25 @@ import * as THREE from 'three';
 import { FactoryCoreSchema } from '../data/schema.js';
 import { pulseInstance } from '../levels/level4-assets.js';
 
-// 拾取：Raycaster 命中 BatchedMesh 取 batchId(=instanceId) → instanceMap 反查 deviceId。
-// 命中 L1/L2 体块则回传建筑信息。onPick(selection) 由上层处理(高亮/面板)。
+// 拾取：区分"点击"与"拖拽(轨道旋转)"。
+// - 拖拽(移动>阈值)：视为转视角，不触发选中、不取消当前选中(保住置灰)。
+// - 点击命中对象：选中并回传(building/device)。
+// - 点击空白：不取消选中(避免转视角想居中时丢失置灰)。取消选中走 ESC(由上层处理)。
 export function setupPicking({ renderer, camera, getTargets, onPick }) {
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
+  let downX = 0, downY = 0;
 
-  function onPointerDown(event) {
+  const onDown = (e) => { downX = e.clientX; downY = e.clientY; };
+
+  function onUp(event) {
+    if (Math.hypot(event.clientX - downX, event.clientY - downY) > 6) return; // 拖拽 → 忽略
     const { batched, buildings = [] } = getTargets ? getTargets() : {};
     const rect = renderer.domElement.getBoundingClientRect();
     pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
     pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(pointer, camera);
 
-    // 先打设备 (BatchedMesh)
     if (batched) {
       const hits = raycaster.intersectObject(batched, true);
       if (hits.length) {
@@ -23,28 +28,26 @@ export function setupPicking({ renderer, camera, getTargets, onPick }) {
         const meta = FactoryCoreSchema.instanceMap.get(instanceId);
         if (meta) {
           pulseInstance(batched, instanceId);
-          console.log(`[pick] device instanceId=${instanceId} deviceId=${meta.deviceId} type=${meta.type}`);
           onPick && onPick({ kind: 'device', deviceId: meta.deviceId, name: meta.deviceId, type: meta.type, instanceId });
           return;
         }
       }
     }
-
-    // 再打建筑体块 (L1/L2)
     if (buildings.length) {
       const bHits = raycaster.intersectObjects(buildings, false);
       if (bHits.length) {
-        const obj = bHits[0].object;
-        const ud = obj.userData || {};
-        console.log(`[pick] building assetCode=${ud.assetCode} name=${ud.name}`);
-        onPick && onPick({ kind: 'building', deviceId: ud.assetCode, name: ud.name || ud.assetCode, object: obj });
+        const ud = bHits[0].object.userData || {};
+        onPick && onPick({ kind: 'building', deviceId: ud.assetCode, name: ud.name || ud.assetCode, object: bHits[0].object });
         return;
       }
     }
-
-    onPick && onPick(null);
+    // 点击空白：保持当前选中(不取消)
   }
 
-  renderer.domElement.addEventListener('pointerdown', onPointerDown);
-  return () => renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+  renderer.domElement.addEventListener('pointerdown', onDown);
+  renderer.domElement.addEventListener('pointerup', onUp);
+  return () => {
+    renderer.domElement.removeEventListener('pointerdown', onDown);
+    renderer.domElement.removeEventListener('pointerup', onUp);
+  };
 }
