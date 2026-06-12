@@ -20,6 +20,7 @@
         <section class="card" id="card-overview">
           <h4>园区总览</h4>
           <div id="overview-body"></div>
+          <button id="open-map" class="primary-btn">🗺 园区地图定位</button>
         </section>
         <section class="card" id="card-levels">
           <h4>金字塔层级</h4>
@@ -118,6 +119,19 @@
       </div>
     </div>
 
+  </div>
+
+  <!-- 园区地图定位 (Leaflet + OSM) -->
+  <div class="modal" id="map-modal" hidden>
+    <div class="map-card">
+      <button class="modal-close" id="map-close" title="关闭">×</button>
+      <h3>园区地图定位</h3>
+      <div class="map-search-row">
+        <input id="map-search" type="text" placeholder="输入园区地址/地名搜索定位…" autocomplete="off" />
+        <div class="sb-results" id="map-results"></div>
+      </div>
+      <div id="map-canvas"></div>
+    </div>
   </div>
 
   <script type="module" src="/src/main.js"></script>

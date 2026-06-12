@@ -15,6 +15,7 @@ import { initUploadEntry } from './ui/upload.js';
 import { createDataClient } from './data/data-client.js';
 import { buildFromAssetTree } from './levels/from-asset-tree.js';
 import { initOverview } from './ui/overview.js';
+import { initMap } from './ui/map.js';
 import { FactoryCoreSchema as Schema } from './data/schema.js';
 
 const canvas = document.getElementById('gfx');
@@ -189,6 +190,14 @@ sInput?.addEventListener('input', () => {
 
 // 园区总览 + 实时告警
 initOverview();
+
+// 园区地图定位 (Leaflet+OSM)；点选基地 → 回到该园区三维鸟瞰图
+initMap({
+  onEnterBase: () => {
+    handlePick(null);
+    fitCameraToBox(camera, controls, new THREE.Box3().setFromObject(env.group));
+  },
+});
 
 // ── stats-gl 帧率覆盖层 (trackGPU=false 以避免部分浏览器 WebGPU 计时查询异常) ──
 let stats = null;

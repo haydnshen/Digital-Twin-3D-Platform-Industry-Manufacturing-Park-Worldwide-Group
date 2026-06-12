@@ -87,7 +87,9 @@ const WRITE_RULES = [
 
 // /api 总守卫：除登录外都需有效 JWT；命中写规则再按角色校验
 function apiGuard(req, res, next) {
+    // 公开放行：登录、地理编码代理、基地经纬度(地图定位用)
     if (req.path === '/auth/login') return next();
+    if (req.method === 'GET' && (req.path === '/geocode' || req.path === '/sites/geo')) return next();
     const h = req.headers.authorization || '';
     const token = h.startsWith('Bearer ') ? h.slice(7) : null;
     if (!token) return res.status(401).json({ error: 'unauthorized', message: '需要登录' });
@@ -442,6 +444,26 @@ app.patch('/api/users/:id', wrap(async (req, res) => {
 app.get('/api/sites', wrap(async (req, res) => {
     const { rows } = await q('SELECT * FROM sites ORDER BY site_code');
     res.json({ items: rows });
+}));
+
+// 基地经纬度 (地图标记用，公开)
+app.get('/api/sites/geo', wrap(async (req, res) => {
+    const { rows } = await q('SELECT site_code, name, region, address, lat, lon FROM sites WHERE lat IS NOT NULL ORDER BY site_code');
+    res.json({ items: rows });
+}));
+
+// 地理编码代理 → Nominatim(OpenStreetMap, 免费无 key)。服务端代理避免浏览器 CORS/限流。
+app.get('/api/geocode', wrap(async (req, res) => {
+    const term = String(req.query.q || '').trim();
+    if (!term) return res.json({ items: [] });
+    try {
+        const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=zh&q=${encodeURIComponent(term)}`;
+        const r = await fetch(url, { headers: { 'User-Agent': 'digital-twin-web/0.1 (admin@luckway.org)' } });
+        const data = await r.json();
+        res.json({ items: (Array.isArray(data) ? data : []).map((d) => ({ name: d.display_name, lat: Number(d.lat), lon: Number(d.lon) })) });
+    } catch (e) {
+        res.json({ items: [], error: e.message });
+    }
 }));
 
 // ==========================================================================

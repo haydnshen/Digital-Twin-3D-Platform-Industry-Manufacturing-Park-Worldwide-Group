@@ -17,11 +17,16 @@ CREATE TABLE IF NOT EXISTS sites (
     name        TEXT NOT NULL,
     region      TEXT,
     address     TEXT,
+    lat         NUMERIC(9,6),
+    lon         NUMERIC(9,6),
     status      TEXT NOT NULL DEFAULT 'active',
     metadata    JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+-- 加法迁移：已存在的旧表补经纬度列 (地图定位用)
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS lat NUMERIC(9,6);
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS lon NUMERIC(9,6);
 
 -- 2) 边缘网关 (云边协同：每个基地可部署多台边缘网关) -------------------------
 CREATE TABLE IF NOT EXISTS edge_gateways (
@@ -198,6 +203,10 @@ INSERT INTO sites (id, site_code, name, region, address, status) VALUES
     ('site-default', 'SITE-DEFAULT', '默认基地', '-', '-', 'active'),
     ('site-east-01', 'SITE-EAST-01', '华东生产基地', '华东', '江苏省·示范园区', 'active')
 ON CONFLICT (id) DO NOTHING;
+
+-- 基地经纬度 (地图定位)；仅当为空时回填，不覆盖现场已填值
+UPDATE sites SET lat=31.298, lon=120.585 WHERE id='site-east-01' AND lat IS NULL;
+UPDATE sites SET lat=23.129, lon=113.264 WHERE site_code='SITE-SOUTH-02' AND lat IS NULL;
 
 INSERT INTO edge_gateways (id, site_id, gateway_code, name, location, status) VALUES
     ('gw-zoneb-01', 'site-east-01', 'GW-ZONEB-01', 'B区边缘网关', 'Zone B / Compressor Room', 'online')

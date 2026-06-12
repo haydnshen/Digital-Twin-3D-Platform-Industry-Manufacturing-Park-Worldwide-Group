@@ -150,3 +150,17 @@ canvas { display: block; }
 .map-row span { font-size: var(--fs-xs); color: var(--text); }
 .map-row b { font-size: var(--fs-xs); font-weight: 600; }
 .map-row b.ok { color: var(--green); } .map-row b.extra { color: var(--gold); }
+
+/* 园区地图弹窗 (Leaflet) */
+.map-card { position: relative; width: min(880px, calc(100vw - 40px)); height: min(620px, calc(100vh - 60px));
+  display: flex; flex-direction: column; gap: 8px; padding: 14px;
+  border: 1px solid var(--line-2); border-radius: 14px; background: var(--panel); box-shadow: 0 24px 60px rgba(0,0,0,.6); }
+.map-card h3 { margin: 0; font-size: var(--fs-lg); color: var(--text); }
+.map-search-row { position: relative; }
+.map-search-row input { width: 100%; min-height: 30px; padding: 6px 10px; color: var(--text); font-size: var(--fs-sm);
+  border: 1px solid var(--line-2); border-radius: 9px; background: rgba(0,0,0,.25); outline: none; }
+.map-search-row .sb-results { position: absolute; left: 0; right: 0; top: 36px; z-index: 5; }
+#map-canvas { flex: 1; min-height: 0; border-radius: 10px; overflow: hidden; background: #0d1014; }
+.leaflet-container { background: #0d1014; font-family: var(--font-ui); }
+.map-enter { margin-top: 6px; padding: 4px 9px; border: 1px solid var(--accent); border-radius: 7px; color: #fff;
+  background: linear-gradient(135deg, rgba(167,139,250,.5), rgba(167,139,250,.25)); cursor: pointer; }
