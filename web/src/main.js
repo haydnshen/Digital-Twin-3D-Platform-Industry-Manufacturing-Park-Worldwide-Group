@@ -787,6 +787,37 @@ window.addEventListener('orientationchange', () => setTimeout(() => { setVh(); r
 // 布局(媒体查询)切换/首屏后强制触发一次 resize，逼迫渲染器按手机实际宽高重绘
 setTimeout(() => window.dispatchEvent(new Event('resize')), 300);
 
+// 移动端：把侧栏折叠按钮提升到 body 层(脱离面板 backdrop-filter 包含块)，使其 position:fixed 能真正钉在屏幕角
+const _mqMobile = window.matchMedia('(max-width: 1024px)');
+function _relocateSideToggles() {
+  // :not([data-fab]) 排除已创建的浮角按钮，防止 matchMedia change 重跑时重复创建
+  document.querySelectorAll('.side-toggle:not([data-fab])').forEach((btn) => {
+    if (btn.dataset.relocated === '1') return;
+    btn.dataset.relocated = '1';
+    if (!_mqMobile.matches) return; // 桌面端不处理，保留原 ‹/› 折叠按钮
+    const isLeft = !!btn.closest('#side-left');
+    btn.hidden = true; // 隐藏面板内的原按钮，改用下面的浮角按钮
+    const fab = document.createElement('button');
+    fab.type = 'button';
+    fab.className = `side-toggle ${isLeft ? 'toggle-left' : 'toggle-right'}`;
+    fab.dataset.fab = '1';
+    fab.textContent = '☰';
+    fab.setAttribute('aria-label', isLeft ? '左侧菜单' : '右侧菜单');
+    // 直接绑定点击(独立于 initLayout 的监听时序，杜绝双触发)：切 -collapsed → CSS 反转显示面板
+    fab.addEventListener('click', (e) => {
+      e.stopPropagation();
+      document.body.classList.toggle(isLeft ? 'nav-left' : 'nav-right');
+    });
+    document.body.appendChild(fab);
+  });
+}
+_relocateSideToggles();
+_mqMobile.addEventListener('change', _relocateSideToggles);
+// 选了平台模块后自动收起侧栏(便于查看新模块卡片；移动端导航闭环)
+document.getElementById('platform-module-nav')?.addEventListener('click', (e) => {
+  if (e.target.closest('[data-page-id]')) document.body.classList.remove('nav-left', 'nav-right');
+});
+
 // ── 移动端汉堡菜单：点击展开/收起左侧抽屉（严格 click，外部点击/选中菜单自动收起） ──
 const mobileMenuToggle = document.getElementById('mobile-menu-toggle');
 if (mobileMenuToggle) {

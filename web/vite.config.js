@@ -17,6 +17,20 @@ const cacheDir = process.env.VITE_CACHE_DIR || join(tmpdir(), 'vite-digital-twin
 export default defineConfig({
   base: './',
   cacheDir,
+  plugins: [
+    {
+      // 防 ECONNRESET：吞掉客户端(Cloudflare 隧道/浏览器)断连引发的 socket error，
+      // 避免 Vite 进程被 Unhandled 'error' event 整个带崩(隧道长连接掉线时高发)
+      name: 'suppress-conn-reset',
+      configureServer(server) {
+        server.httpServer.on('connection', (socket) => socket.on('error', () => {}));
+        process.on('uncaughtException', (err) => {
+          if (err && (err.code === 'ECONNRESET' || err.code === 'EPIPE' || err.code === 'ECANCELED')) return;
+          console.error('[uncaughtException]', err);
+        });
+      },
+    },
+  ],
   server: { 
     host: true, 
     port: 5175,          // 🔥 锁死到 5175 端口，防止 Vite 再次飘到其他端口导致隧道对不上

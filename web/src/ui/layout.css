@@ -617,33 +617,49 @@ dialog::backdrop { background: rgba(0,0,0,.75); }
   /* 2. 3D 画布：绝对定位全屏底层背景，撑满整屏防挤压(不依赖网格) */
   #stage, .stage {
     position: absolute !important; top: 0; left: 0; width: 100vw !important; height: 100vh !important;
-    min-width: 0; padding: 0; z-index: 1;
+    min-width: 0; padding: 0; z-index: auto; /* auto=不建堆叠上下文，让内部工具栏/HUD(z-20)能浮到面板(z-10)之上，不再被盖住 */
   }
   #stage canvas { width: 100% !important; height: 100% !important; }
-  /* 3. 左右面板转半透明浮层：绝对定位浮在 3D 之上；限高 + 内部可滚动(修复手机触摸滑动死锁) */
-  #side-left, #side-right {
-    position: absolute !important; z-index: 10 !important;
-    width: 90vw !important; height: auto !important; max-height: 42vh !important;
-    background: rgba(16, 20, 31, 0.85) !important;
-    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
-    border: 1px solid var(--line); border-radius: 10px;
-    overflow-y: auto !important; overflow-x: hidden;
-    pointer-events: auto !important; -webkit-overflow-scrolling: touch; touch-action: pan-y;
-    transform: none !important; box-shadow: 0 8px 28px rgba(0,0,0,.45);
+  /* 3. 左右面板：默认隐藏；点 ☰ → body 加 nav-left/nav-right → 全屏固定浮层(position:fixed 绕开 #app overflow 与一切堆叠上下文，必现) */
+  #side-left, #side-right { display: none !important; }
+  body.nav-left #side-left, body.nav-right #side-right {
+    display: block !important;
+    position: fixed !important; top: 0; left: 0; right: 0; bottom: 0;
+    width: 100vw; height: 100dvh; max-height: 100dvh;
+    z-index: 99999 !important; pointer-events: auto !important;
+    overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y;
+    background: rgba(8,10,14,.97) !important; backdrop-filter: blur(8px);
+    transform: none !important; border: none; border-radius: 0; box-shadow: none;
+    padding: 56px 14px 20px;  /* 顶部留空避开固定的 ☰ 按钮 */
   }
-  #side-left { top: 48px; left: 5vw; bottom: auto; }        /* 贴上(避开顶部 HUD) */
-  #side-right { bottom: 10px; left: 5vw; top: auto; }        /* 贴下 */
-  body.nav-open::after { display: none !important; }         /* 旧抽屉遮罩残留在此断点失效 */
+  body.nav-open::after { display: none !important; }
+  /* 4. 强化打散网格 + 触摸/指针修正 */
+  #app, #app.left-collapsed, #app.right-collapsed, #app.left-collapsed.right-collapsed { grid-template-columns: none !important; }
+  #stage canvas { touch-action: none; pointer-events: auto; } /* 仅 canvas 锁手势给 3D；面板/工具栏不受影响 */
+  .dt3d-tools { pointer-events: auto !important; flex-wrap: wrap !important; }
+  .dt3d-tools > * { flex-shrink: 0; }                         /* 工具栏按钮不压缩、换行即全可见(不用 overflow-x:auto,否则裁掉下拉菜单) */
+  /* ☰ 浮角按钮：fixed 钉屏幕角，z-100000 压在面板(99999)之上，确保可点关闭 */
+  .side-toggle { position: fixed !important; top: 10px; z-index: 100000 !important; display: block !important; visibility: visible !important; width: 36px; height: 36px; font-size: 18px; background: rgba(0,0,0,.82) !important; color: #fff; border: 1px solid var(--line-2); border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,.55); }
+  .side-toggle.toggle-left { left: 10px; right: auto; }
+  .side-toggle.toggle-right { right: 10px; left: auto; }
   /* HUD/工具栏/平台浮层浮于面板之上 */
   .site-hud { position: absolute; top: 8px; left: 5vw; width: 90vw; grid-template-columns: 1fr 1fr; z-index: 20; }
   .dt3d-tools { right: 4px; top: 4px; max-width: calc(100% - 8px); z-index: 20; }
   .dt3d-tools button, .dt3d-tools select { padding: 3px 5px; font-size: 10px; }
   .platform-workspace { inset: 0; padding: 6px; z-index: 15; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
   /* 平台页卡片单列堆叠(!important 覆盖 applyGrid 内联 gridColumn) */
-  .platform-page-grid { grid-template-columns: 1fr !important; gap: 6px; }
-  .platform-card { padding: 6px; grid-column: 1 / -1 !important; grid-row: auto !important; }
+  .platform-page-grid { display: flex !important; flex-direction: column !important; gap: 8px; } /* 连续纵向卡片流，杜绝叠加/折叠 */
+  .platform-card { padding: 6px; width: 100%; flex: 0 0 auto; grid-column: auto !important; grid-row: auto !important; }
   .platform-card h4 { font-size: 12px; }
   .big-screen-toolbar { bottom: 8px; right: 8px; }
+  /* 弹窗/站房卡片手机端自适应：限高可滚 + 站房单列堆叠 + 关闭按钮显眼易点 */
+  .modal-card { max-height: 90dvh !important; overflow: auto; width: calc(100vw - 24px) !important; max-width: 100% !important; }
+  .station-grid { grid-template-columns: 1fr !important; }
+  .station-model { min-height: 150px; }
+  .station-tabs { flex-wrap: wrap; }
+  .modal-close { width: 36px; height: 36px; font-size: 22px; line-height: 1; background: rgba(255,255,255,.16); color: var(--text); border: 1px solid var(--line-2); z-index: 5; }
+  /* 卡片底部说明文字：允许换行，显示完整(不再 nowrap+ellipsis 截断) */
+  .platform-card p { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; word-break: break-word; }
 }
 
 /* 大屏/电视墙 (≥1920px)：侧栏加宽 + 字号微调，保持严谨网格不拉伸 */
