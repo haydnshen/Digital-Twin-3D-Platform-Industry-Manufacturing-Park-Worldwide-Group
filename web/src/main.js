@@ -33,6 +33,7 @@ window.__showToast = showToast;
 import { createObjectStatusPanel } from './ui/object-status-panel.js';
 import { createAlarmPanel } from './ui/alarm-panel.js';
 import { initMap, openMapAt, searchSiteCandidates } from './ui/map.js';
+import { showPlatformModal } from './ui/modal.js';
 import { FactoryCoreSchema as Schema } from './data/schema.js';
 import { DEMO_SITE_DIRECTORY, buildSceneGeoJson, getSiteScene } from './data/site-scenes.js';
 import { initPlatformShell } from './platform/platform-shell.js';
@@ -1038,24 +1039,19 @@ const platformShell = initPlatformShell({
 
 // 视频墙弹窗骨架（真实流地址在 camera-assets 中登记，生产环境接入 HLS/WebRTC）
 window.__openVideoWall = () => {
-  const modal = document.createElement('dialog');
-  modal.innerHTML = `
-    <form method="dialog" style="padding:0;width:min(900px,90vw);max-height:80vh;overflow:auto;background:#0b0c0f;color:#e2e8f0;border:1px solid #1f2937;border-radius:12px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:1px solid #1f2937;">
-        <strong>视频监控预览</strong>
-        <button value="cancel" style="background:transparent;color:#e2e8f0;border:none;cursor:pointer;">✕</button>
-      </div>
-      <div style="padding:16px;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;">
+  showPlatformModal({
+    title: '视频监控预览',
+    width: 'min(900px,90vw)',
+    confirmText: '关闭',
+    bodyHtml: `
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;">
         <div style="aspect-ratio:16/9;background:#111;border-radius:8px;display:flex;align-items:center;justify-content:center;">占位：摄像头 1<br><small>现场部署时替换为真实视频流</small></div>
         <div style="aspect-ratio:16/9;background:#111;border-radius:8px;display:flex;align-items:center;justify-content:center;">占位：摄像头 2<br><small>现场部署时替换为真实视频流</small></div>
         <div style="aspect-ratio:16/9;background:#111;border-radius:8px;display:flex;align-items:center;justify-content:center;">占位：摄像头 3<br><small>现场部署时替换为真实视频流</small></div>
       </div>
-      <div style="padding:12px 16px;border-top:1px solid #1f2937;color:#94a3b8;font-size:12px;">接入方式：登记 /api/camera-assets，生产环境通过流媒体网关转 HLS/WebRTC。</div>
-    </form>
-  `;
-  document.body.appendChild(modal);
-  modal.showModal();
-  modal.addEventListener('close', () => modal.remove());
+      <div style="margin-top:12px;padding-top:12px;border-top:1px solid #1f2937;color:#94a3b8;font-size:12px;">接入方式：登记 /api/camera-assets，生产环境通过流媒体网关转 HLS/WebRTC。</div>
+    `,
+  });
 };
 
 // 平台侧聚焦巡检路线（由卡片触发）
