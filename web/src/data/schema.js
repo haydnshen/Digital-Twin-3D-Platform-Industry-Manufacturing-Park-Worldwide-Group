@@ -3,9 +3,9 @@ export const FactoryCoreSchema = {
   projectName: '通用数字孪生基地',
   renderer: { type: 'WebGPU', fallback: 'WebGL2', shaderLang: 'TSL' },
   levels: {
-    level1_Env: { name: '园区宏观', type: 'WhiteModel_Extrude', src: 'sample-buildings.geojson', style: 'clay' },
-    level2_Build: { name: '厂房单体', type: 'XRay_NodeMaterial', highlightColor: 0x63e3eb, lazyFetch: true },
-    level3_Floor: { name: '楼层剖切', type: 'ClippingBox', transition: 'exploded' },
+    level1_Env: { name: '园区宏观', type: 'WhiteModel_Extrude', src: 'sample-buildings.geojson', style: 'clay', draco: true, lod: true },
+    level2_Build: { name: '厂房单体', type: 'XRay_NodeMaterial', highlightColor: 0x63e3eb, lazyFetch: true, draco: true, lod: true },
+    level3_Floor: { name: '楼层剖切', type: 'ClippingBox', transition: 'exploded', draco: true, lod: true },
     level4_Asset: { name: '海量设备', type: 'BatchedMesh', lod: ['high', 'shell', 'block12'] },
   },
   // 实例 ↔ 设备映射 (拾取必需)：instanceId -> { deviceId, type, ... }

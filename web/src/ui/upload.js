@@ -81,13 +81,23 @@ export function initUploadEntry({ onAssetTree, onCadImage, onModel } = {}) {
   const modelInput = modal.querySelector('#up-model');
   const slotInput = modal.querySelector('#up-slot');
   const stModel = modal.querySelector('#st-model');
-  modal.querySelector('#confirm-model').addEventListener('click', () => {
+  modal.querySelector('#confirm-model').addEventListener('click', async () => {
     const f = modelInput.files?.[0];
     if (!f) { stModel.textContent = '请先选择模型文件'; return; }
     const ext = (f.name.split('.').pop() || '').toUpperCase();
     const slot = slotInput.value.trim() || '(按文件名约定)';
     if (/SLDPRT|SLDASM/.test(ext)) { stModel.innerHTML = `<b>${f.name}</b>：SolidWorks 原生格式不可直接解析，请先导出 STEP/glTF。`; return; }
-    onModel && onModel(f, slot);
-    stModel.innerHTML = `✅ 已提交 <b>${f.name}</b>（${ext}）→ 目标槽位 <b>${slot}</b>。待轻量化与单位/朝向归一化后绑定替换。`;
+    stModel.innerHTML = `正在上传 <b>${f.name}</b>...`;
+    try {
+      const result = onModel ? await onModel(f, slotInput.value.trim()) : null;
+      const mv = result?.modelVersion;
+      const status = mv?.status || 'SUBMITTED';
+      const ref = mv?.file_uri || mv?.model_ref || '--';
+      stModel.innerHTML = status === 'CONVERTED'
+        ? `✅ 已上传并可直接引用：<b>${f.name}</b> → 目标槽位 <b>${slot}</b><br><small>${ref}</small>`
+        : `✅ 已上传并进入转换队列：<b>${f.name}</b>（${ext}）→ 目标槽位 <b>${slot}</b><br><small>状态：${status} · 转换服务接入后自动生成轻量化模型</small>`;
+    } catch (err) {
+      stModel.innerHTML = `❌ 模型上传失败：${err.message}`;
+    }
   });
 }

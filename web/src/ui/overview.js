@@ -1,55 +1,125 @@
-// 大屏全局总览 + 实时告警 (图扑式数字孪生大屏框架)。
-// 设备状态环形图 + 在线/故障/离线计数 + 告警列表。本阶段用代表性数据，
-// 接后端需登录(JWT)后改 /api/assets/summary 与 /api/alarms。
+import { fetchSiteOverview } from '../data/data-client.js';
+import { DEMO_SITE_DIRECTORY, getSiteScene } from '../data/site-scenes.js';
 
-function donut(segments, size = 96) {
-  const r = size / 2 - 9, cx = size / 2, cy = size / 2, C = 2 * Math.PI * r;
-  const total = segments.reduce((s, x) => s + x.value, 0) || 1;
-  let off = 0;
-  const rings = segments.map((s) => {
-    const frac = s.value / total;
-    const seg = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${s.color}" stroke-width="7"
-      stroke-dasharray="${C * frac} ${C}" stroke-dashoffset="${-C * off}" transform="rotate(-90 ${cx} ${cy})" stroke-linecap="butt"/>`;
-    off += frac; return seg;
-  }).join('');
-  return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
-    <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(255,255,255,.06)" stroke-width="7"/>
-    ${rings}
-    <text x="${cx}" y="${cy - 2}" text-anchor="middle" fill="#eaf6f6" font-size="20" font-family="monospace">${total}</text>
-    <text x="${cx}" y="${cy + 13}" text-anchor="middle" fill="#88a4a8" font-size="9">设备总数</text></svg>`;
+const SITE_STATUS = {
+  'SITE-EAST-01': { state: 'normal', stateText: '正常', alarms: 2, utilization: 86, tag: '总部 / 研发' },
+  'SITE-SOUTH-02': { state: 'warn', stateText: '预警', alarms: 8, utilization: 91, tag: '零部件 / 密集厂房' },
+  'SITE-WEST-03': { state: 'normal', stateText: '正常', alarms: 1, utilization: 78, tag: '组装 / 大单体' },
+  'SITE-THAI-04': { state: 'normal', stateText: '正常', alarms: 0, utilization: 73, tag: '海外 / 高层小园区' },
+  'SITE-DE-05': { state: 'offline', stateText: '离线', alarms: '--', utilization: 0, tag: '海外 / 扁平园区' },
+};
+
+export function getSiteRuntime(site) {
+  const key = site?.siteCode || site?.site_code;
+  return SITE_STATUS[key] || { state: 'normal', stateText: '正常', alarms: 0, utilization: 75, tag: '基地' };
 }
 
-const MOCK_ALARMS = [
-  ['2号空压机', '严重', '排气压力越限'],
-  ['1号冷水机组', '一般', '冷却水温偏高'],
-  ['污水提升泵#3', '一般', '到位故障'],
-  ['变压器T-02', '严重', '绕组温度过高'],
-  ['空压机房风机', '一般', '振动偏大'],
-  ['储能PCS#1', '一般', 'SOC 偏低'],
-];
+function renderSiteEnergyYear(site, scene, apiYearly = null) {
+  const body = document.getElementById('site-energy-year');
+  if (!body) return;
+  const code = site?.siteCode || site?.site_code || 'SITE';
+  const seed = code.split('').reduce((n, c) => n + c.charCodeAt(0), 0);
+  const buildingFactor = Math.max(1, scene?.buildings?.length || 1);
+  const deviceFactor = Math.max(1, scene?.deviceCount || 500);
+  const fallback = {
+    electricMWh: Math.round((deviceFactor * 11.8 + buildingFactor * 420 + seed) / 10),
+    gasKm3: Math.round((deviceFactor * 1.6 + buildingFactor * 90 + seed) / 10),
+    heatGJ: Math.round((deviceFactor * 2.2 + buildingFactor * 130 + seed) / 10),
+    coldGJ: Math.round((deviceFactor * 2.8 + buildingFactor * 160 + seed) / 10),
+  };
+  const data = apiYearly || fallback;
+  const electric = Number(data.electricMWh || 0);
+  const gas = Number(data.gasKm3 || 0);
+  const heat = Number(data.heatGJ || 0);
+  const cold = Number(data.coldGJ || 0);
+  const carbon = data.carbonTCO2e ?? Math.round((electric * 0.57 + gas * 0.21) / 10);
+  const updated = data.updatedAt ? new Date(data.updatedAt).toLocaleDateString('zh-CN') : new Date().toLocaleDateString('zh-CN');
+  body.innerHTML = `
+    <div class="site-energy-row"><span>年累计电力</span><b>${electric.toLocaleString()}</b><i>MWh</i></div>
+    <div class="site-energy-row"><span>年累计燃气</span><b>${gas.toLocaleString()}</b><i>km3</i></div>
+    <div class="site-energy-row"><span>年累计热量</span><b>${heat.toLocaleString()}</b><i>GJ</i></div>
+    <div class="site-energy-row"><span>年累计冷量</span><b>${cold.toLocaleString()}</b><i>GJ</i></div>
+    <div class="site-energy-row total"><span>折算碳排</span><b>${carbon.toLocaleString()}</b><i>tCO2e</i></div>
+    <em>按基地日级数据刷新 · ${updated}</em>`;
+}
 
-export function initOverview() {
-  const ovo = document.getElementById('overview-body');
-  if (ovo) {
-    const online = 70, fault = 8, offline = 22;
-    ovo.innerHTML = `
-      <div class="ov-donut">${donut([
-        { value: online, color: '#63e3eb' }, { value: fault, color: '#ff6b6b' }, { value: offline, color: '#5b7a80' },
-      ])}</div>
-      <div class="ov-stats">
-        <div><i style="background:#63e3eb"></i><span>在线</span><b>${online}</b></div>
-        <div><i style="background:#ff6b6b"></i><span>故障</span><b>${fault}</b></div>
-        <div><i style="background:#5b7a80"></i><span>离线</span><b>${offline}</b></div>
-      </div>`;
+export function initOverview({ activeSite, onSelectSite } = {}) {
+  const body = document.getElementById('overview-body');
+  let current = activeSite || DEMO_SITE_DIRECTORY[0];
+  const overviewCache = new Map();
+
+  function render(nextActive = current) {
+    current = nextActive || current;
+    const currentCode = current.siteCode || current.site_code;
+    const apiOverview = overviewCache.get(currentCode);
+    const activeRt = apiOverview || getSiteRuntime(current);
+    const activeScene = getSiteScene(current);
+    renderSiteEnergyYear(current, activeScene, apiOverview?.yearlyEnergy);
+
+    if (body) {
+      body.innerHTML = `
+        <label class="site-select-wrap">
+          <span>当前基地</span>
+          <select class="site-select" id="site-select">
+            ${DEMO_SITE_DIRECTORY.map((site) => {
+              const siteCode = site.siteCode || site.site_code;
+              const selected = siteCode === currentCode ? 'selected' : '';
+              return `<option value="${siteCode}" ${selected}>${site.name}</option>`;
+            }).join('')}
+          </select>
+        </label>
+        <div class="site-current ${activeRt.state}">
+          <span class="site-state ${activeRt.state}"></span>
+          <div class="site-main">
+            <b>${current.name}</b>
+            <small>${current.region} · ${activeRt.tag}</small>
+          </div>
+          <div class="site-metrics">
+            <i>${activeRt.stateText}</i>
+            <em>告警 ${activeRt.alarms}</em>
+            <em>${activeScene.buildings.length} 栋</em>
+          </div>
+        </div>`;
+
+      const select = body.querySelector('#site-select');
+      if (select) {
+        select.onchange = () => {
+          const site = DEMO_SITE_DIRECTORY.find((s) => (s.siteCode || s.site_code) === select.value);
+          if (site) onSelectSite?.(site);
+        };
+      }
+    }
+
+    if (false) {
+      const rows = [
+        ['当前基地', current.name, activeRt.stateText],
+        ['告警数量', String(activeRt.alarms), activeRt.state === 'warn' ? '预警' : '正常'],
+        ['设备规模', `${activeScene.deviceCount} 台`, `${activeScene.buildings.length} 个单体`],
+        ['运行负荷', `${activeRt.utilization}%`, activeRt.tag],
+      ];
+
+      alarmBody.innerHTML = rows.map(([name, value, meta]) => `
+        <div class="al-row ${activeRt.state === 'warn' && name === '告警数量' ? 'crit' : ''}">
+          <span class="al-dot"></span>
+          <div class="al-main"><b>${name}</b><small>${value}</small></div>
+          <span class="al-lv">${meta}</span>
+        </div>`).join('');
+    }
+    refreshFromApi(currentCode);
   }
 
-  const al = document.getElementById('alarm-body');
-  if (al) {
-    al.innerHTML = MOCK_ALARMS.map(([name, lvl, msg]) => `
-      <div class="al-row ${lvl === '严重' ? 'crit' : ''}">
-        <span class="al-dot"></span>
-        <div class="al-main"><b>${name}</b><small>${msg}</small></div>
-        <span class="al-lv">${lvl}</span>
-      </div>`).join('');
+  async function refreshFromApi(siteCode) {
+    if (!siteCode || overviewCache.has(siteCode)) return;
+    try {
+      const data = await fetchSiteOverview(siteCode);
+      overviewCache.set(siteCode, data);
+      const currentCode = current.siteCode || current.site_code;
+      if (currentCode === siteCode) render(current);
+    } catch {
+      // Keep local demo values when the API is unavailable.
+    }
   }
+
+  render(current);
+  return { setActiveSite: render };
 }

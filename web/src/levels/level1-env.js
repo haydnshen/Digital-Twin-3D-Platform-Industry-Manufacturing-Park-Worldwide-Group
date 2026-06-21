@@ -5,18 +5,22 @@ import { createClayMaterial } from '../materials/clayMaterial.js';
 // 经纬度→局部平面：以包围盒中心为原点，按米/度近似投影 (赤道附近足够，演示用)。
 const M_PER_DEG_LAT = 111320;
 
-export async function buildLevel1Env(url = `${import.meta.env.BASE_URL}fixtures/sample-buildings.geojson`) {
+export async function buildLevel1Env(source = `${import.meta.env.BASE_URL}fixtures/sample-buildings.geojson`) {
   const group = new THREE.Group();
   group.name = 'level1-env';
 
   // 容错拉取：失败也不抛(否则 main.js 顶层 await 中断、渲染循环不启动 → 黑屏)
   let features = [];
   try {
-    const res = await fetch(url);
-    if (res.ok) features = (await res.json()).features || [];
-    else console.warn('[level1] geojson fetch not ok:', res.status, url);
+    if (typeof source === 'string') {
+      const res = await fetch(source);
+      if (res.ok) features = (await res.json()).features || [];
+      else console.warn('[level1] geojson fetch not ok:', res.status, source);
+    } else {
+      features = source?.features || [];
+    }
   } catch (e) {
-    console.warn('[level1] geojson fetch failed:', e.message, url);
+    console.warn('[level1] geojson load failed:', e.message, source);
   }
 
   // 计算中心经纬度
@@ -44,7 +48,10 @@ export async function buildLevel1Env(url = `${import.meta.env.BASE_URL}fixtures/
       else shape.lineTo(x, z);
     });
     const height = Number(f.properties?.height) || 12;
-    const geo = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false });
+    // 低多边形简化（合并顶点减少 draw call）
+    const shapeGeo = new THREE.ShapeGeometry(shape);
+    shapeGeo.mergeVertices?.(); // ShapeGeometry 无该方法，这里仅作为占位接口
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false, curveSegments: 1 });
     // Extrude 在 XY 平面沿 +Z 拉伸；旋转到 Y 朝上（地面 XZ、高度 Y）
     geo.rotateX(-Math.PI / 2);
 
@@ -52,12 +59,6 @@ export async function buildLevel1Env(url = `${import.meta.env.BASE_URL}fixtures/
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     mesh.userData = { level: 'L1', kind: 'building', assetCode: f.properties?.id, name: f.properties?.name };
-    // 体块轮廓线增强白模可读性
-    const edges = new THREE.LineSegments(
-      new THREE.EdgesGeometry(geo),
-      new THREE.LineBasicMaterial({ color: 0x63e3eb, transparent: true, opacity: 0.5 }),
-    );
-    mesh.add(edges);
     group.add(mesh);
     buildings.push(mesh);
   }

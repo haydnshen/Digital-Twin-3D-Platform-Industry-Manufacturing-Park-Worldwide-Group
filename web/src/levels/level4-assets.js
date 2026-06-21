@@ -50,8 +50,8 @@ export function buildLevel4Assets(opts = {}) {
   return { mesh: batched, count: devices.length };
 }
 
-// 演示网格设备 (无上传数据时)
-function genDemoDevices({ count = 2000, center = [0, 0], extent = 160 } = {}) {
+// 演示网格设备 (无上传数据时，默认 300 个降低低端设备压力)
+function genDemoDevices({ count = 300, center = [0, 0], extent = 160 } = {}) {
   const cols = Math.ceil(Math.sqrt(count));
   const step = extent / cols;
   const x0 = center[0] - extent / 2;
