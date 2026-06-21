@@ -167,7 +167,8 @@ function applyAssetTree(text) {
   if (!built) return null;
   scene.remove(env.group);
   if (env.batched) scene.remove(env.batched);
-  env.group?.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+  disposeObject(env.group);
+  disposeObject(env.batched);
   scene.add(built.group);
   scene.add(built.batched);
   env = { group: built.group, buildings: built.buildings, batched: built.batched };
