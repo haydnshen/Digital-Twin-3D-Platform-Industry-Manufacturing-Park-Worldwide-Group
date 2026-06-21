@@ -128,28 +128,43 @@ API 与 MQTT 均需鉴权，不再匿名开放。四类角色：
 | `OPERATOR` | 客户基层 | 告警确认、工单创建/处理（不含资产导入/改阈值/指派） |
 | `VIEWER` | 只读 | 仅查看（大屏/领导看板） |
 
-**初始账号**（后端首次启动自动创建，密码取 `.env` 的 `SEED_PASSWORD`，默认 `Twin@2026`，**首次登录后务必改密**）：
+**初始账号**（后端首次启动自动创建，密码取 `.env` 的 `SEED_PASSWORD`；生产 `.env.example` 中已无默认值，必须填写）：
 - `super` / SUPER_ADMIN ，`admin` / ADMIN 。普通账号（OPERATOR/VIEWER）由 `super` 通过 `POST /api/users` 开通。
+- **首次登录强制改密**：`must_change_password=true` 的账号，登录后必须先调用 `/api/auth/change-password` 修改密码，否则无法访问其他 API。
 
 登录拿 Token，后续请求带 `Authorization: Bearer <token>`：
 
 ```bash
 curl -X POST http://localhost:3000/api/auth/login -H "Content-Type: application/json" \
-  -d '{"username":"admin","password":"Twin@2026"}'
+  -d '{"username":"admin","password":"<SEED_PASSWORD>"}'
 # 改密：POST /api/auth/change-password { oldPassword, newPassword }
 # 建号(super)：POST /api/users { username, password, role, displayName }
 ```
 
 鉴权相关接口：`POST /api/auth/login`、`GET /api/auth/me`、`POST /api/auth/change-password`、`GET/POST/PATCH /api/users`(仅 super)。
 
-> 注意：开启鉴权后，浏览器**不再直连 EMQX** 取实时数据（避免在前端暴露 MQTT 凭证）。新前端应通过后端获取实时数据；EMQX 仅供边缘设备/后端用凭证接入。
+> 注意：开启鉴权后，浏览器**不再直连 EMQX** 取实时数据（避免在前端暴露 MQTT 凭证）。新前端通过后端 WebSocket `/ws/telemetry` 获取实时数据；EMQX 仅供边缘设备/后端用凭证接入。
 
 ## 生产部署注意
 
-- **务必修改** `.env` 中所有默认密码：`POSTGRES_PASSWORD`、`SEED_PASSWORD`、`MQTT_PASSWORD`（须与 `emqx/acl.conf` 对应账号一致）、`EMQX_DASHBOARD_PASSWORD`、`JWT_SECRET`（长随机串）。
-- 将 `CORS_ORIGIN` 收紧为具体前端域名，避免 `*`。
-- 不要把 PostgreSQL `5432` 与 EMQX Dashboard `18083` 暴露到公网；全站走 HTTPS（反向代理 + Let's Encrypt）。
-- MQTT 用户由后端启动时经 EMQX REST API 幂等创建；新增现场设备账号可在 EMQX Dashboard 或扩展 `ensureMqttUsers` 配置，并在 `emqx/acl.conf` 限定其可发布的 topic。
+1. **环境变量预检**：
+   ```bash
+   cp .env.example .env
+   # 编辑 .env，替换所有 <MUST_SET_IN_PROD> 占位符
+   node scripts/prod-env-check.js
+   ```
+2. **使用生产编排**：
+   ```bash
+   docker compose -f docker-compose.prod.yml up -d --build
+   ```
+3. **安全基线**：
+   - 后端在生产环境下会拒绝启动，如果 `JWT_SECRET` 太短、`CORS_ORIGIN=*`、`SEED_PASSWORD` 为默认值、`PUBLIC_DEMO_GETS != 0` 或 `DEMO_PUBLIC_SLOT_BINDING=1`。
+   - PostgreSQL `5432` 与 EMQX Dashboard `18083` 在 `docker-compose.prod.yml` 中不暴露到公网。
+   - `backend_ingestor` 不再以 EMQX superuser 运行；设备账号在首次上线时由后端动态创建并写入 `built_in_database` 授权源，仅允许发布自身遥测 topic。
+   - EMQX 密码哈希默认使用 `sha256`（可在 Compose 中按需改为 `bcrypt`）。
+4. **HTTPS**：将 `nginx/nginx.conf` 示例（或 Traefik/ALB）置于后端之前，终止 TLS。生产 Compose 中 backend 仅监听 `127.0.0.1:3000`。
+5. **限流**：`/api/auth/login` 限制 5 次/15 分钟/IP；通用 API 限制 100 次/分钟/IP。
+6. **CSP**：生产建议设置 `HELMET_CSP=strict` 启用内容安全策略。
 
 ## 常见问题
 

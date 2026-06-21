@@ -1,0 +1,7 @@
+site_code,system_code,asset_code,semantic_role,station_kind,segment_code,route_order,from_asset_code,to_asset_code,flow_direction,phase,route_points
+SITE-EAST-01,ELECTRICAL,SUBSTATION-01,station,substation,,1,,,outbound,,
+SITE-EAST-01,ELECTRICAL,ELEC-SEG-01,trunk,,ELEC-SEG-01,2,SUBSTATION-01,BUILDING-01,outbound,A/B/C,"[[-86,1.8,-38],[-42,1.8,-30],[12,1.8,-18],[58,1.8,-8]]"
+SITE-EAST-01,THERMAL,HEAT-EX-01,station,thermal-station,,1,,,outbound,,
+SITE-EAST-01,THERMAL,THERM-SEG-01,supply,,THERM-SEG-01,2,HEAT-EX-01,BUILDING-02,supply,supply-water,"-76,1.2,34;-30,1.2,22;18,1.2,14;62,1.2,20"
+SITE-EAST-01,ENERGY,AIR-STATION-01,station,air-compressor-station,,1,,,,,
+SITE-EAST-01,ENERGY,CHILLER-01,station,chiller-station,,2,,,,,

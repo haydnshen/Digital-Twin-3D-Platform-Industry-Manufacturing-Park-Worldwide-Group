@@ -1,3 +1,6 @@
-site_code,name,region,address
-SITE-EAST-01,华东生产基地,华东,江苏省·示范园区A区
-SITE-SOUTH-02,华南生产基地,华南,广东省·示范园区B区
+site_code,name,region,address,lat,lon,scene_key,overview_ref,keywords
+SITE-EAST-01,苏州总部园区,华东,江苏省苏州市示范园区,31.298000,120.585000,SITE-EAST-01,demo/site-suzhou-hq,华东;江苏;苏州;总部
+SITE-SOUTH-02,深圳零部件生产园区,华南,广东省深圳市示范园区,22.543100,114.057900,SITE-SOUTH-02,demo/site-shenzhen-parts,华南;广东;深圳;零部件
+SITE-WEST-03,成都组装基地,西南,四川省成都市示范园区,30.572800,104.066800,SITE-WEST-03,demo/site-chengdu-assembly,西南;四川;成都;组装
+SITE-THAI-04,曼谷海外园区,东南亚,泰国曼谷示范园区,13.756300,100.501800,SITE-THAI-04,demo/site-bangkok-compact,东南亚;泰国;曼谷;海外
+SITE-DE-05,德国海外园区,欧洲,德国示范园区,51.165700,10.451500,SITE-DE-05,demo/site-germany-flat,欧洲;德国;海外;扁平

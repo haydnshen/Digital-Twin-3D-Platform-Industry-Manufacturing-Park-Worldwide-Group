@@ -1,311 +1,126 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>IIoT Digital Twin - 2号空压机</title>
-    <!-- 本地化样式 (替代 Tailwind CDN，零外网依赖) -->
-    <link rel="stylesheet" href="./vendor/app.css">
-    <style>
-        body { margin: 0; overflow: hidden; background-color: #0f172a; }
-        canvas { display: block; }
-        .glass-panel {
-            background: rgba(15, 23, 42, 0.85);
-            backdrop-filter: blur(12px);
-            -webkit-backdrop-filter: blur(12px);
-            border: 1px solid rgba(51, 65, 85, 0.6);
-            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5), 0 8px 10px -6px rgba(0, 0, 0, 0.3);
-        }
-    </style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="轻量化跨行业三维数字孪生前端框架：客户只需提供资产树与CAD图，前端以白模、实例化、LOD和2D参数面板快速交付。" />
+  <title>Lightweight Industrial Twin</title>
+  <link rel="stylesheet" href="./vendor/app.css" />
 </head>
-<body class="font-sans text-white antialiased">
-
-    <!-- ========================================== -->
-    <!-- 数字化看板 UI (Overlay)                    -->
-    <!-- ========================================== -->
-    <div class="absolute top-6 left-6 glass-panel rounded-2xl p-6 w-72 z-10 font-mono">
-        <div class="text-cyan-400 font-bold text-lg mb-4 border-b border-slate-700 pb-2 tracking-wider">IIoT DIGITAL TWIN</div>
-        <div class="space-y-3 text-sm">
-            <div class="flex justify-between items-center">
-                <span class="text-slate-400">Device ID:</span>
-                <span class="text-cyan-300 text-xs bg-slate-800 px-2 py-0.5 rounded">air_compressor_02</span>
-            </div>
-            <div class="flex justify-between items-center">
-                <span class="text-slate-400">MQTT Status:</span>
-                <span id="mqtt-status" class="text-red-500 font-bold">OFFLINE</span>
-            </div>
-            <div class="flex justify-between items-center">
-                <span class="text-slate-400">Pressure (Cur):</span>
-                <span id="p-cur" class="text-white font-bold">0.00 bar</span>
-            </div>
-            <div class="flex justify-between items-center">
-                <span class="text-slate-400">Pressure (Tgt):</span>
-                <span id="p-tgt" class="text-slate-300">0.00 bar</span>
-            </div>
-            <div class="flex justify-between items-center">
-                <span class="text-slate-400">Last Update:</span>
-                <span id="update-time" class="text-slate-300">--</span>
-            </div>
-            <div class="flex justify-between items-center border-t border-slate-700 pt-3 mt-3">
-                <span class="text-slate-400">Alarm Status:</span>
-                <span id="alarm-status" class="text-green-400 font-bold">NORMAL</span>
-            </div>
+<body>
+  <main id="app-shell">
+    <section class="hud hud-left" id="left-hud">
+      <button class="hud-toggle" data-collapse-target="left-hud">收起</button>
+      <div class="brand-line">
+        <span class="brand-dot"></span>
+        <div>
+          <strong>Lightweight Twin</strong>
+          <small>Asset tree + CAD driven</small>
         </div>
-        <button id="demo-btn" class="mt-5 w-full py-2 bg-slate-800 hover:bg-slate-700 text-cyan-400 border border-slate-600 rounded transition text-sm tracking-wider">
-            Start Demo Data
-        </button>
-    </div>
+      </div>
 
-    <!-- ========================================== -->
-    <!-- 依赖库引入 (本地化 vendor，零外网依赖) -->
-    <!-- ========================================== -->
-    <script src="./vendor/three.min.js"></script>
-    <script src="./vendor/OrbitControls.js"></script>
-    <script src="./vendor/mqtt.min.js"></script>
-    
-    <script>
-        // ==========================================
-        // 1. 场景、相机、渲染器初始化
-        // ==========================================
-        const scene = new THREE.Scene();
-        scene.background = new THREE.Color(0x0f172a);
-        scene.fog = new THREE.Fog(0x0f172a, 15, 35);
+      <div class="metric-grid">
+        <div><span>Renderer</span><strong id="renderer-mode">Detecting</strong></div>
+        <div><span>FPS</span><strong id="fps-value">--</strong></div>
+        <div><span>Draw Calls</span><strong id="draw-calls">--</strong></div>
+        <div><span>MQTT</span><strong id="mqtt-status">DEMO</strong></div>
+      </div>
 
-        const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
-        camera.position.set(6, 4, 6);
+      <nav class="level-stack" aria-label="Hydration levels">
+        <button data-level="park" class="active">L1 园区点云</button>
+        <button data-level="building">L2 厂房 X-Ray</button>
+        <button data-level="floor">L3 楼层剖切</button>
+        <button data-level="asset">L4 设备实例化</button>
+        <button data-level="telemetry">L5 参数面板</button>
+      </nav>
 
-        const renderer = new THREE.WebGLRenderer({ antialias: true });
-        renderer.setSize(window.innerWidth, window.innerHeight);
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-        renderer.shadowMap.enabled = true;
-        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-        document.body.appendChild(renderer.domElement);
+      <section class="panel-block compact">
+        <div class="panel-title">Schema Pipeline</div>
+        <ol class="pipeline-list">
+          <li class="done">资产树导入</li>
+          <li class="done">CAD轮廓占位</li>
+          <li class="done">白模生成</li>
+          <li class="done">InstancedMesh</li>
+          <li class="done">平面参数面板</li>
+        </ol>
+      </section>
+    </section>
 
-        // ==========================================
-        // 2. 轨道控制器 (OrbitControls)
-        // ==========================================
-        const controls = new THREE.OrbitControls(camera, renderer.domElement);
-        controls.enableDamping = true;
-        controls.dampingFactor = 0.05;
-        controls.target.set(0, 1.2, 0);
-        controls.minDistance = 3;
-        controls.maxDistance = 15;
-        controls.maxPolarAngle = Math.PI / 2.1;
-        controls.update();
+    <section class="hud hud-right" id="right-hud">
+      <button class="hud-toggle" data-collapse-target="right-hud">收起</button>
+      <div class="panel-block">
+        <div class="panel-title">客户交付输入</div>
+        <label class="upload-line">
+          <span>资产树 CSV/XLSX</span>
+          <input id="asset-file" type="file" accept=".csv,.xlsx,.xls,.txt" />
+        </label>
+        <label class="upload-line">
+          <span>CAD 图纸</span>
+          <input id="cad-file" type="file" accept=".dwg,.dxf,.pdf,.png,.jpg,.jpeg,.svg" />
+        </label>
+        <button id="load-demo" class="primary-action">载入通用园区样例</button>
+      </div>
 
-        // ==========================================
-        // 3. 灯光编排
-        // ==========================================
-        scene.add(new THREE.AmbientLight(0xffffff, 0.4));
-        const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
-        dirLight.position.set(5, 10, 5);
-        dirLight.castShadow = true;
-        dirLight.shadow.mapSize.width = 2048;
-        dirLight.shadow.mapSize.height = 2048;
-        scene.add(dirLight);
+      <div class="panel-block">
+        <div class="panel-title">对象对齐</div>
+        <div id="selected-card" class="selected-card">
+          <strong>未选择对象</strong>
+          <span>点击厂房、产线或设备后，在底部参数抽屉查看详情。</span>
+        </div>
+      </div>
 
-        // ==========================================
-        // 4. 工业地基
-        // ==========================================
-        const gridHelper = new THREE.GridHelper(20, 20, 0x334155, 0x1e293b);
-        scene.add(gridHelper);
+      <div class="panel-block compact">
+        <div class="panel-title">图层裁剪</div>
+        <div class="layer-toggles">
+          <button data-stage="front" class="active">前道</button>
+          <button data-stage="middle" class="active">中道</button>
+          <button data-stage="back" class="active">后道</button>
+        </div>
+      </div>
 
-        const floor = new THREE.Mesh(
-            new THREE.PlaneGeometry(20, 20),
-            new THREE.MeshStandardMaterial({ color: 0x064e3b, roughness: 0.8, metalness: 0.2 })
-        );
-        floor.rotation.x = -Math.PI / 2;
-        floor.position.y = -0.01;
-        floor.receiveShadow = true;
-        scene.add(floor);
+      <div class="panel-block compact">
+        <div class="panel-title">模型迭代</div>
+        <label class="upload-line compact-upload">
+          <span>BIM / SolidWorks / GLB</span>
+          <input id="model-file" type="file" accept=".ifc,.rvt,.nwd,.nwc,.step,.stp,.igs,.iges,.sldprt,.sldasm,.obj,.fbx,.glb,.gltf,.zip" />
+        </label>
+        <div class="model-pipeline">
+          <span>上传</span>
+          <span>轻量化</span>
+          <span>匹配替换</span>
+        </div>
+        <div id="model-status" class="mini-status">等待模型文件</div>
+      </div>
+    </section>
 
-        // ==========================================
-        // 5. 孪生实体建模 (2号空压机 4x2x2)
-        // ==========================================
-        // 5.1 黑色底座
-        const base = new THREE.Mesh(
-            new THREE.BoxGeometry(4.2, 0.2, 2.2),
-            new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.7, metalness: 0.5 })
-        );
-        base.position.y = 0.1;
-        base.castShadow = true;
-        base.receiveShadow = true;
-        scene.add(base);
+    <section class="bottom-strip">
+      <div><span>厂房</span><strong id="count-building">0</strong></div>
+      <div><span>产线</span><strong id="count-line">0</strong></div>
+      <div><span>设备实例</span><strong id="count-device">0</strong></div>
+      <div><span>参数展示</span><strong>Drawer</strong></div>
+      <div><span>建模方式</span><strong>0 manual</strong></div>
+    </section>
 
-        // 5.2 主机箱 (4x2x2) - 工业灰，半透明以展示内部转子
-        const bodyMat = new THREE.MeshStandardMaterial({ 
-            color: 0x475569, roughness: 0.5, metalness: 0.6,
-            transparent: true, opacity: 0.4 
-        });
-        const body = new THREE.Mesh(new THREE.BoxGeometry(4, 2, 2), bodyMat);
-        body.position.y = 1.2;
-        body.castShadow = true;
-        scene.add(body);
-        
-        // 箱体边框线
-        const edges = new THREE.EdgesGeometry(body.geometry);
-        body.add(new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0x94a3b8 })));
+    <section class="detail-drawer collapsed" id="detail-drawer">
+      <button class="drawer-toggle" id="drawer-toggle">展开参数</button>
+      <div class="drawer-head">
+        <div>
+          <span id="detail-kind">未选择</span>
+          <strong id="detail-title">请选择三维对象</strong>
+        </div>
+        <small id="detail-subtitle">对象参数将在这里集中展示，不再悬浮遮挡三维画面。</small>
+      </div>
+      <div class="param-grid" id="param-grid"></div>
+      <button class="add-param">+ 自定义参数</button>
+    </section>
 
-        // 5.3 内部转子 (圆柱) - 可见
-        const rotor = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.6, 0.6, 1.5, 32),
-            new THREE.MeshStandardMaterial({ color: 0x888888, metalness: 0.8, roughness: 0.2 })
-        );
-        rotor.rotation.z = Math.PI / 2;
-        rotor.position.set(0, 1.2, 0);
-        scene.add(rotor);
+    <div id="overlay-root" aria-hidden="true"></div>
+    <div id="cad-plate">CAD footprint placeholder</div>
+  </main>
 
-        // 5.4 管道装饰
-        const pipe = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.15, 0.15, 3, 16),
-            new THREE.MeshStandardMaterial({ color: 0x777777, metalness: 0.6 })
-        );
-        pipe.position.set(2.5, 1.5, 0);
-        pipe.rotation.z = Math.PI / 4;
-        pipe.castShadow = true;
-        scene.add(pipe);
-
-        // 5.5 状态灯
-        const lightMat = new THREE.MeshStandardMaterial({ color: 0x00ff00, emissive: 0x00ff00, emissiveIntensity: 0.5 });
-        const statusLight = new THREE.Mesh(new THREE.SphereGeometry(0.1, 16, 16), lightMat);
-        statusLight.position.set(-1.5, 2.3, 0.8);
-        scene.add(statusLight);
-
-        // ==========================================
-        // 6. LERP 动画与状态变量 (核心)
-        // ==========================================
-        let targetPressure = 0, currentPressure = 0;
-        let targetRotorSpeed = 0, currentRotorSpeed = 0;
-        let currentAlarmMix = 0, targetAlarmMix = 0;
-        let lastUpdate = '--';
-
-        const normalColor = new THREE.Color(0x475569); // 工业灰
-        const alarmColor = new THREE.Color(0xff4500);  // 橙红警告色
-        const tempColor = new THREE.Color();
-
-        // UI 元素
-        const uiMqtt = document.getElementById('mqtt-status');
-        const uiPCur = document.getElementById('p-cur');
-        const uiPTgt = document.getElementById('p-tgt');
-        const uiTime = document.getElementById('update-time');
-        const uiAlarm = document.getElementById('alarm-status');
-
-        // ==========================================
-        // 7. 数据解析逻辑
-        // ==========================================
-        function updateTargetFromPayload(payload) {
-            let p = 0;
-            if (payload.metrics && payload.metrics.pressure !== undefined) {
-                p = payload.metrics.pressure;
-            } else if (payload.pressure !== undefined) {
-                p = payload.pressure;
-            }
-            
-            targetPressure = p;
-            targetRotorSpeed = p; // pressure 越大，转速越快
-            targetAlarmMix = p > 8.5 ? 1 : 0; // 严格对齐 SPEC: 8.5 bar 阈值
-            lastUpdate = new Date().toLocaleTimeString();
-        }
-
-        // ==========================================
-        // 8. MQTT over WebSocket 连接
-        // ==========================================
-        const hostname = location.hostname || 'localhost';
-        const mqttUrl = `ws://${hostname}:8083/mqtt`;
-        const client = mqtt.connect(mqttUrl);
-
-        client.on('connect', () => {
-            uiMqtt.textContent = 'ONLINE';
-            uiMqtt.className = 'text-green-400 font-bold';
-            client.subscribe('factory/zoneB/compressor2/telemetry');
-        });
-        client.on('offline', () => { 
-            uiMqtt.textContent = 'OFFLINE'; 
-            uiMqtt.className = 'text-red-500 font-bold'; 
-        });
-        client.on('error', () => { 
-            uiMqtt.textContent = 'ERROR'; 
-            uiMqtt.className = 'text-red-500 font-bold'; 
-        });
-
-        client.on('message', (topic, message) => {
-            try {
-                updateTargetFromPayload(JSON.parse(message.toString()));
-            } catch (e) { console.warn('MQTT parse error', e); }
-        });
-
-        // ==========================================
-        // 9. Demo 模式
-        // ==========================================
-        let demoInterval = null;
-        document.getElementById('demo-btn').addEventListener('click', (e) => {
-            if (demoInterval) {
-                clearInterval(demoInterval);
-                demoInterval = null;
-                e.target.textContent = 'Start Demo Data';
-            } else {
-                demoInterval = setInterval(() => {
-                    const p = Math.random() * 12; // 0 ~ 12 bar 随机
-                    updateTargetFromPayload({ metrics: { pressure: p } });
-                }, 2000);
-                e.target.textContent = 'Stop Demo';
-            }
-        });
-
-        // ==========================================
-        // 10. 动画循环 (requestAnimationFrame)
-        // ==========================================
-        function animate() {
-            requestAnimationFrame(animate);
-            
-            // 10.1 LERP 平滑插值 (严禁直接赋值)
-            currentPressure += (targetPressure - currentPressure) * 0.05;
-            currentRotorSpeed += (targetRotorSpeed - currentRotorSpeed) * 0.05;
-            currentAlarmMix += (targetAlarmMix - currentAlarmMix) * 0.05;
-            
-            // 10.2 转子 X 轴旋转联动
-            rotor.rotation.x += currentRotorSpeed * 0.01; 
-            
-            // 10.3 颜色插值 (工业灰 -> 橙红)
-            tempColor.copy(normalColor).lerp(alarmColor, currentAlarmMix);
-            bodyMat.color.copy(tempColor);
-            
-            // 10.4 状态灯联动
-            if (currentAlarmMix > 0.5) {
-                lightMat.color.setHex(0xff0000);
-                lightMat.emissive.setHex(0xff0000);
-            } else {
-                lightMat.color.setHex(0x00ff00);
-                lightMat.emissive.setHex(0x00ff00);
-            }
-            
-            // 10.5 UI 面板更新
-            uiPCur.textContent = currentPressure.toFixed(2) + ' bar';
-            uiPTgt.textContent = targetPressure.toFixed(2) + ' bar';
-            uiTime.textContent = lastUpdate;
-            
-            // 严格对齐 SPEC: > 8.5 bar 显示黄色闪烁 WARN
-            if (currentPressure > 8.5) {
-                uiAlarm.textContent = 'WARN';
-                uiAlarm.className = 'text-yellow-400 animate-pulse font-bold';
-            } else {
-                uiAlarm.textContent = 'NORMAL';
-                uiAlarm.className = 'text-green-400 font-bold';
-            }
-            
-            controls.update();
-            renderer.render(scene, camera);
-        }
-        animate();
-
-        // ==========================================
-        // 11. 窗口自适应 (Resize)
-        // ==========================================
-        window.addEventListener('resize', () => {
-            camera.aspect = window.innerWidth / window.innerHeight;
-            camera.updateProjectionMatrix();
-            renderer.setSize(window.innerWidth, window.innerHeight);
-        });
-    </script>
+  <script src="./vendor/three.min.js"></script>
+  <script src="./vendor/OrbitControls.js"></script>
+  <script src="./vendor/mqtt.min.js"></script>
+  <script src="./app.js"></script>
 </body>
 </html>

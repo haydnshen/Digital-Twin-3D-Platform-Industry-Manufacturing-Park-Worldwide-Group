@@ -10,6 +10,8 @@ RUN npm install --omit=dev
 
 # 复制后端代码
 COPY server.js ./
+COPY mock-api.js ./
+COPY lib ./lib
 
 # 前端文件将通过 docker-compose.yml 挂载到 /app/public，此处无需 COPY
 

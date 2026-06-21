@@ -32,6 +32,12 @@ CSV 通用规则：
 | site_code | ✔ | 基地编码，全局唯一，如 `SITE-EAST-01` |
 | name | ✔ | 基地名称 |
 | region | | 区域，如"华东" |
+| address | | 真实地址，建议写到园区/厂区门牌级 |
+| lat | ✔ | 纬度，十进制度数；用于地图精确定位 |
+| lon | ✔ | 经度，十进制度数；用于地图精确定位 |
+| scene_key | | 鸟瞰图/三维场景绑定键；默认建议等于 `site_code` |
+| overview_ref | | 鸟瞰图资源或场景引用，如 `overview/site-east-01`、`models/site-a.glb` |
+| keywords | | 搜索别名，用分号分隔，如 `华东;江苏;苏州;客户A一期` |
 | address | | 详细地址 |
 
 ## 2. assets.csv —— 资产树（核心）

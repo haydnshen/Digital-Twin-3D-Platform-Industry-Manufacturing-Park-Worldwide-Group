@@ -1,0 +1,77 @@
+# Prometheus 告警规则示例
+# 部署前请根据实际 SLO 调整阈值与持续时间。
+
+groups:
+  - name: digital_twin
+    rules:
+      - alert: BackendDown
+        expr: up{job="digital-twin-backend"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: '数字孪生后端不可达'
+          description: '后端 {{ $labels.instance }} 已持续 1 分钟无响应，请检查容器/进程/网络。'
+
+      - alert: DatabaseUnhealthy
+        expr: digital_twin_readiness{check="database"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'PostgreSQL 连接异常'
+          description: '后端无法连接数据库，检查 PG 容器、连接池、网络与凭证。'
+
+      - alert: MQTTDisconnected
+        expr: digital_twin_readiness{check="mqtt"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'MQTT 采集断开'
+          description: '后端与 EMQX 断开，检查 EMQX 状态、ACL、backend_ingestor 账号。'
+
+      - alert: IngestErrorsHigh
+        expr: rate(ingest_errors_total[5m]) > 0.1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: '遥测批量写入错误率过高'
+          description: '最近 5 分钟 ingest_errors_total 增长率 > 0.1/s，检查 PG 写入压力与唯一索引冲突。'
+
+      - alert: IngestBufferGrowing
+        expr: ingest_buffered > 5000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: '遥测缓存堆积'
+          description: 'batch ingestor 中待刷新行数 > 5000，可能数据库写入阻塞或批量参数过大。'
+
+      - alert: ModelConversionFailing
+        expr: increase(model_conversion_failed_total[1h]) > 3
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: '模型转换失败增多'
+          description: '过去 1 小时模型转换失败 > 3 次，检查 converter 容器日志与输入文件格式。'
+
+      - alert: PublicDemoModeEnabled
+        expr: digital_twin_readiness{check="public_demo_off"} == 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: '生产环境公开放行 GET API'
+          description: 'PUBLIC_DEMO_GETS 未关闭，生产环境存在未授权访问风险。'
+
+      - alert: JWTMisconfigured
+        expr: digital_twin_readiness{check="jwt_secret_strong"} == 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'JWT 密钥未配置或太弱'
+          description: 'JWT_SECRET 未设置或长度不足 32 位，立即更换强随机密钥并重启后端。'

@@ -1,0 +1,57 @@
+version: '3.8'
+
+# TimescaleDB 版生产编排
+# 用法：
+#   1. 按 .env.example 填好 .env
+#   2. node scripts/prod-env-check.js
+#   3. docker compose -f docker-compose.timescale.yml up -d --build
+#
+# 与 docker-compose.prod.yml 的区别：
+# - PostgreSQL 替换为 timescale/timescaledb:latest-pg17
+# - init.sql 会自动创建 telemetry_data hypertable 与 telemetry_hourly 连续聚合
+# - 适合单基地数据量达到亿级或需要保留策略/压缩策略的场景
+
+services:
+  emqx:
+    extends:
+      file: docker-compose.prod.yml
+      service: emqx
+
+  postgres:
+    image: timescale/timescaledb:latest-pg17
+    container_name: iiot_postgres
+    environment:
+      - POSTGRES_DB=${POSTGRES_DB}
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - iiot_net
+
+  backend:
+    extends:
+      file: docker-compose.prod.yml
+      service: backend
+    depends_on:
+      emqx:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  emqxdata:
+  emqxlog:
+  model-uploads:
+
+networks:
+  iiot_net:
+    driver: bridge

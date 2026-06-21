@@ -1,0 +1,44 @@
+{
+  "systems": [
+    {
+      "systemCode": "ELECTRICAL",
+      "name": "电力专题",
+      "category": "电力",
+      "layerColor": "#67e8f9",
+      "metrics": [
+        { "semanticCode": "ELEC.ACTIVE_POWER", "name": "有功功率", "unit": "kW", "role": "realtime" },
+        { "semanticCode": "ELEC.REACTIVE_POWER", "name": "无功功率", "unit": "kvar", "role": "realtime" },
+        { "semanticCode": "ELEC.CURRENT", "name": "电流", "unit": "A", "role": "realtime" },
+        { "semanticCode": "ELEC.VOLTAGE", "name": "电压", "unit": "V", "role": "realtime" },
+        { "semanticCode": "ELEC.POWER_FACTOR", "name": "功率因数", "unit": "-", "role": "quality" },
+        { "semanticCode": "ELEC.ENERGY_KWH", "name": "有功电量", "unit": "kWh", "role": "meter" }
+      ]
+    },
+    {
+      "systemCode": "THERMAL",
+      "name": "热网专题",
+      "category": "热能",
+      "layerColor": "#f59e0b",
+      "metrics": [
+        { "semanticCode": "THERM.FLOW", "name": "流量", "unit": "m3/h", "role": "realtime" },
+        { "semanticCode": "THERM.SUPPLY_TEMP", "name": "供温", "unit": "C", "role": "realtime" },
+        { "semanticCode": "THERM.RETURN_TEMP", "name": "回温", "unit": "C", "role": "realtime" },
+        { "semanticCode": "THERM.PRESSURE", "name": "压力", "unit": "MPa", "role": "realtime" },
+        { "semanticCode": "THERM.HEAT_QUANTITY", "name": "热量", "unit": "GJ", "role": "meter" }
+      ]
+    },
+    {
+      "systemCode": "ENERGY",
+      "name": "能源专题",
+      "category": "综合能源",
+      "layerColor": "#4ade80",
+      "metrics": [
+        { "semanticCode": "ENERGY.ELECTRIC", "name": "耗电", "unit": "kWh", "role": "category" },
+        { "semanticCode": "ENERGY.GAS", "name": "耗气", "unit": "m3", "role": "category" },
+        { "semanticCode": "ENERGY.WATER", "name": "耗水", "unit": "t", "role": "category" },
+        { "semanticCode": "ENERGY.STEAM", "name": "耗汽", "unit": "t", "role": "category" },
+        { "semanticCode": "ENERGY.COMPRESSED_AIR", "name": "压缩空气", "unit": "m3", "role": "category" }
+      ]
+    }
+  ]
+}

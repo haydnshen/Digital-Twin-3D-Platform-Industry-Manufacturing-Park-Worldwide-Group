@@ -1,2 +1,84 @@
-.aider*
+# ====================================================================
+# 1. 核心安全与本地 AI 工具缓存 (Secrets & AI CLI Local State)
+# ====================================================================
 .env
+.env.local
+.env.*.local
+.aider*
+.claude/
+.kimi/
+.mcp/
+/export-debug-zip
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# ====================================================================
+# 2. 前后端第三方依赖与构建缓存 (Dependencies & Build Outputs)
+# ====================================================================
+node_modules/
+/dist
+/build
+/out
+.npm
+.eslintcache
+.stylelintcache
+.vite-cache/
+web/.vite-cache/
+frontend/vendor/
+*.min.js
+
+# ====================================================================
+# 3. 容器与本地系统缓存 (Docker & System OS Files)
+# ====================================================================
+.docker/
+.database-data/
+postgres-data/
+timescaledb-data/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ====================================================================
+# 4. 二进制大表格过滤（带精准白名单控制） (Data Sheets & Templates)
+# ====================================================================
+*.xlsx
+*.csv
+# 允许追踪前端模板文件夹下的特定数据表格
+!frontend/templates/*.csv
+!frontend/templates/generated/
+!frontend/templates/generated/*.csv
+!frontend/templates/generated/*.xlsx
+
+# ====================================================================
+# 5. 3D 数字孪生重型资产与静态资源夹 (3D Twin Heavy Assets & Static)
+# ====================================================================
+# 彻底封锁模型、视频和静态资源目录。既防止撑爆 Git 仓库，更死死卡住 AI Token 的吞噬黑洞！
+public/
+src/assets/
+.assets/
+*.gltf
+*.glb
+*.obj
+*.fbx
+*.drc
+*.bin
+*.mp4
+# 网页归档 (mhtml 含 base64 资源,单文件易超 50MB,不入库)
+*.mhtml
+
+# ====================================================================
+# 6. 生产密钥 / SSL 私钥 / Python 字节码 (Secrets, Keys & Bytecode)
+#    绝不入库：真实环境变量、私钥、字节码。公开证书 *.crt 保留可提交。
+# ====================================================================
+deployment/.env.production
+deployment/.env.*.local
+deployment/ssl/*.key
+deployment/ssl/*.pem
+deployment/ssl/*.p12
+*.key
+*.pem
+__pycache__/
+*.pyc
+*.pyo

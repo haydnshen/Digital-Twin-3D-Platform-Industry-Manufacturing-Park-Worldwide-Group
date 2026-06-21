@@ -67,6 +67,32 @@ CREATE INDEX IF NOT EXISTS idx_assets_parent      ON assets(parent_id);
 CREATE INDEX IF NOT EXISTS idx_assets_type_status ON assets(asset_type, status);
 CREATE INDEX IF NOT EXISTS idx_assets_level       ON assets(level_code);
 
+-- 3.1) Topic layer semantic bindings ---------------------------------------
+-- Binds physical assets to electrical / thermal / energy topic views.
+-- Vendors can import these rows after assets are created; the 3D topic layer
+-- then reads semantic roles, station links, and route segment metadata from DB.
+CREATE TABLE IF NOT EXISTS topic_layer_bindings (
+    id              TEXT PRIMARY KEY,
+    site_id         TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+    system_code     TEXT NOT NULL,
+    asset_code      TEXT NOT NULL REFERENCES assets(asset_code) ON DELETE CASCADE,
+    semantic_role   TEXT NOT NULL DEFAULT 'asset',
+    station_kind    TEXT,
+    segment_code    TEXT,
+    route_order     INTEGER,
+    from_asset_code TEXT,
+    to_asset_code   TEXT,
+    flow_direction  TEXT,
+    phase           TEXT,
+    properties      JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_topic_layer_binding
+    ON topic_layer_bindings(site_id, system_code, asset_code, COALESCE(segment_code, ''));
+CREATE INDEX IF NOT EXISTS idx_topic_layer_site_system ON topic_layer_bindings(site_id, system_code);
+CREATE INDEX IF NOT EXISTS idx_topic_layer_asset       ON topic_layer_bindings(asset_code);
+
 -- 4) 测点台账 (每个设备资产挂多个测点；含工程换算与告警阈值) ------------------
 CREATE TABLE IF NOT EXISTS telemetry_points (
     id            TEXT PRIMARY KEY,
@@ -112,6 +138,53 @@ CREATE TABLE IF NOT EXISTS telemetry_data (
 CREATE INDEX IF NOT EXISTS idx_telemetry_asset_ts        ON telemetry_data(asset_code, ts DESC);
 CREATE INDEX IF NOT EXISTS idx_telemetry_asset_metric_ts ON telemetry_data(asset_code, metric_name, ts DESC);
 CREATE INDEX IF NOT EXISTS idx_telemetry_ts_brin         ON telemetry_data USING BRIN (ts);
+-- 边缘断网补传幂等：同一设备同一测点同一时间戳只保留一条
+CREATE UNIQUE INDEX IF NOT EXISTS uq_telemetry_asset_metric_ts
+    ON telemetry_data(asset_code, metric_name, ts);
+
+-- TimescaleDB 可选加速（若镜像为 timescale/timescaledb 则自动生效；纯 PG 镜像会静默跳过）
+DO $$
+BEGIN
+    -- 扩展不存在时尝试创建；无权限/无扩展则忽略
+    CREATE EXTENSION IF NOT EXISTS timescaledb;
+    -- 若 telemetry_data 尚未 hypertable，则转换（仅空表/新表可原地转换）
+    IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'timescaledb')
+       AND NOT EXISTS (SELECT 1 FROM timescaledb_information.hypertables WHERE hypertable_name = 'telemetry_data')
+    THEN
+        PERFORM create_hypertable('telemetry_data', 'ts', if_not_exists => TRUE, chunk_time_interval => INTERVAL '1 day');
+    END IF;
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'TimescaleDB hypertable setup skipped: %', SQLERRM;
+END $$;
+
+-- 连续聚合小时表（趋势查询 >24h 时使用）
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'timescaledb')
+       AND NOT EXISTS (SELECT 1 FROM timescaledb_information.continuous_aggregates WHERE view_name = 'telemetry_hourly')
+    THEN
+        CREATE MATERIALIZED VIEW telemetry_hourly WITH (timescaledb.continuous) AS
+        SELECT
+            asset_code,
+            metric_name,
+            time_bucket('1 hour', ts) AS bucket,
+            AVG(metric_value) AS avg_value,
+            MIN(metric_value) AS min_value,
+            MAX(metric_value) AS max_value,
+            COUNT(*) AS sample_count
+        FROM telemetry_data
+        GROUP BY asset_code, metric_name, bucket
+        WITH NO DATA;
+        -- 默认策略：每小时刷新前 3 小时窗口
+        PERFORM add_continuous_aggregate_policy('telemetry_hourly',
+            start_offset => INTERVAL '3 days',
+            end_offset => INTERVAL '1 hour',
+            schedule_interval => INTERVAL '1 hour',
+            if_not_exists => TRUE);
+    END IF;
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'TimescaleDB continuous aggregate setup skipped: %', SQLERRM;
+END $$;
 
 -- 6) 告警事件 ---------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS alarm_events (
@@ -167,6 +240,53 @@ CREATE TABLE IF NOT EXISTS asset_import_jobs (
 );
 CREATE INDEX IF NOT EXISTS idx_import_jobs_committed ON asset_import_jobs(committed_at DESC);
 
+-- 8.1) Supplier integration packages ---------------------------------------
+-- Entry point for vendor-provided upper systems, signal maps, and model refs.
+CREATE TABLE IF NOT EXISTS supplier_packages (
+    id            TEXT PRIMARY KEY,
+    site_code     TEXT,
+    vendor_name   TEXT NOT NULL,
+    system_type   TEXT NOT NULL,
+    reference     TEXT NOT NULL,
+    scope         TEXT,
+    status        TEXT NOT NULL DEFAULT 'PENDING_REVIEW',
+    submitted_by  TEXT,
+    review_note   TEXT,
+    metadata      JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_supplier_packages_status ON supplier_packages(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_supplier_packages_site   ON supplier_packages(site_code);
+
+-- 8.2) Model versions approved from supplier packages ----------------------
+CREATE TABLE IF NOT EXISTS model_versions (
+    id                  TEXT PRIMARY KEY,
+    supplier_package_id TEXT REFERENCES supplier_packages(id) ON DELETE SET NULL,
+    asset_code          TEXT REFERENCES assets(asset_code) ON DELETE SET NULL,
+    slot_ref            TEXT,
+    model_ref           TEXT NOT NULL,
+    file_uri            TEXT,
+    file_format         TEXT,
+    file_size_bytes     BIGINT,
+    checksum_sha256     TEXT,
+    version_label       TEXT,
+    status              TEXT NOT NULL DEFAULT 'APPROVED',
+    metadata            JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+ALTER TABLE model_versions ADD COLUMN IF NOT EXISTS file_uri TEXT;
+ALTER TABLE model_versions ADD COLUMN IF NOT EXISTS file_format TEXT;
+ALTER TABLE model_versions ADD COLUMN IF NOT EXISTS file_size_bytes BIGINT;
+ALTER TABLE model_versions ADD COLUMN IF NOT EXISTS checksum_sha256 TEXT;
+CREATE INDEX IF NOT EXISTS idx_model_versions_asset  ON model_versions(asset_code, status);
+CREATE INDEX IF NOT EXISTS idx_model_versions_pkg    ON model_versions(supplier_package_id);
+COMMENT ON COLUMN model_versions.status IS
+    'Model lifecycle: UPLOADED / QUEUED_FOR_CONVERSION / CONVERTING / CONVERTED / FAILED / BOUND / APPROVED. APPROVED is kept for legacy supplier-package records.';
+COMMENT ON COLUMN model_versions.file_uri IS
+    'Public or object-storage URI. Local upload API exposes files as /uploaded-models/{siteCode}/{assetCode}/{uploadId}/{filename}.';
+
 -- 9) 用户与角色 (RBAC，单租户) ----------------------------------------------
 -- 角色：SUPER_ADMIN(开发方) / ADMIN(客户高层) / OPERATOR(基层) / VIEWER(只读)
 -- 账号统一由 SUPER_ADMIN 后台开通；初始 super/admin 由后端启动时种子。
@@ -204,6 +324,132 @@ INSERT INTO sites (id, site_code, name, region, address, status) VALUES
     ('site-east-01', 'SITE-EAST-01', '华东生产基地', '华东', '江苏省·示范园区', 'active')
 ON CONFLICT (id) DO NOTHING;
 
+-- ==========================================================================
+-- Offline EMS production-like seed
+-- --------------------------------------------------------------------------
+-- Purpose: let a clean local deployment show telemetry-driven energy dashboard,
+-- semantic electrical/thermal topology, station drilldown, and approved model
+-- version metadata before customer gateways and real model files are connected.
+-- ==========================================================================
+
+INSERT INTO edge_gateways (id, site_id, gateway_code, name, location, status) VALUES
+    ('gw-zoneb-01', 'site-east-01', 'GW-ZONEB-01', 'Zone B Edge Gateway', 'Zone B / Utility Room', 'online')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO assets (id, site_id, parent_id, asset_code, name, asset_type, level_code, gateway_id, model_ref, location, status) VALUES
+    ('asset-zone-b', 'site-east-01', NULL, 'ZONE-B', 'B区公辅动力区', 'AREA', 'AREA', 'gw-zoneb-01', NULL, 'Zone B', 'NORMAL')
+ON CONFLICT (id) DO NOTHING;
+
+-- 若历史数据（如 MQTT 自动建档）已用随机 id 占用该 asset_code，先把 id 对齐到脚本固定 id，
+-- 并同步其子节点 parent_id，避免下面的 parent_id 外键因硬编码 id 找不到而失败。
+DO $$
+DECLARE old_id TEXT;
+BEGIN
+    SELECT id INTO old_id FROM assets WHERE asset_code = 'LINE-POWER' AND id != 'asset-line-power';
+    IF old_id IS NOT NULL THEN
+        CREATE TEMP TABLE _line_power_children ON COMMIT DROP AS
+            SELECT id FROM assets WHERE parent_id = old_id;
+        UPDATE assets SET parent_id = NULL WHERE parent_id = old_id;
+        UPDATE assets SET id = 'asset-line-power' WHERE id = old_id;
+        UPDATE assets SET parent_id = 'asset-line-power'
+        WHERE id IN (SELECT id FROM _line_power_children);
+    END IF;
+END $$;
+
+INSERT INTO assets
+    (id, site_id, parent_id, asset_code, name, asset_type, level_code, gateway_id, model_ref, location, status, parameters) VALUES
+    ('asset-line-power', 'site-east-01', 'asset-zone-b', 'LINE-POWER', '配电室', 'LINE', 'LINE', 'gw-zoneb-01', NULL, 'Zone B / Power Room', 'NORMAL', '{}'::jsonb),
+    ('asset-substation', 'site-east-01', 'asset-line-power', 'SUBSTATION-01', '总变电站', 'ELECTRICAL_STATION', 'DEVICE', 'gw-zoneb-01', 'models/stations/substation-demo.gltf', 'B区/总变电站', 'NORMAL', '{"slotBinding":{"slotRef":"SZ-09","modelRef":"models/stations/substation-demo.gltf"}}'::jsonb),
+    ('asset-elec-seg-01', 'site-east-01', 'asset-line-power', 'ELEC-SEG-01', '总变至一号厂房主干电缆', 'CABLE_SEGMENT', 'COMPONENT', 'gw-zoneb-01', 'cable_segment', 'B区/电力主干', 'NORMAL', '{}'::jsonb),
+    ('asset-heat-ex-01', 'site-east-01', 'asset-zone-b', 'HEAT-EX-01', '换热站', 'THERMAL_STATION', 'DEVICE', 'gw-zoneb-01', 'models/stations/thermal-demo.gltf', 'B区/换热站', 'NORMAL', '{"slotBinding":{"slotRef":"SZ-08","modelRef":"models/stations/thermal-demo.gltf"}}'::jsonb),
+    ('asset-therm-seg-01', 'site-east-01', 'asset-zone-b', 'THERM-SEG-01', '热源至生产区供水主管', 'PIPE_SEGMENT', 'COMPONENT', 'gw-zoneb-01', 'pipe_segment', 'B区/热网主管', 'NORMAL', '{}'::jsonb),
+    ('asset-air-station', 'site-east-01', 'asset-zone-b', 'AIR-STATION-01', '空压机站', 'ENERGY_STATION', 'DEVICE', 'gw-zoneb-01', 'models/stations/air-compressor-demo.gltf', 'B区/空压机站', 'NORMAL', '{"slotBinding":{"slotRef":"air_compressor_02","modelRef":"models/stations/air-compressor-demo.gltf"}}'::jsonb),
+    ('asset-chiller-01', 'site-east-01', 'asset-zone-b', 'CHILLER-01', '制冷机站', 'ENERGY_STATION', 'DEVICE', 'gw-zoneb-01', 'models/stations/chiller-demo.gltf', 'B区/制冷机站', 'NORMAL', '{"slotBinding":{"slotRef":"SZ-10","modelRef":"models/stations/chiller-demo.gltf"}}'::jsonb)
+ON CONFLICT (asset_code) DO UPDATE SET
+    name=EXCLUDED.name,
+    asset_type=EXCLUDED.asset_type,
+    level_code=EXCLUDED.level_code,
+    model_ref=EXCLUDED.model_ref,
+    location=EXCLUDED.location,
+    parameters=assets.parameters || EXCLUDED.parameters,
+    updated_at=NOW();
+
+INSERT INTO topic_layer_bindings
+    (id, site_id, system_code, asset_code, semantic_role, station_kind, segment_code, route_order, from_asset_code, to_asset_code, flow_direction, phase, properties) VALUES
+    ('tl-elec-station-01', 'site-east-01', 'ELECTRICAL', 'SUBSTATION-01', 'station', 'substation', NULL, 1, NULL, NULL, 'outbound', NULL, '{"voltage":"10kV","capacity":"12MVA"}'::jsonb),
+    ('tl-elec-seg-01', 'site-east-01', 'ELECTRICAL', 'ELEC-SEG-01', 'trunk', NULL, 'ELEC-SEG-01', 2, 'SUBSTATION-01', 'BUILDING-01', 'outbound', 'A/B/C', '{"cableType":"YJV22-8.7/15kV-3x240","route_points":[[-86,1.8,-38],[-42,1.8,-30],[12,1.8,-18],[58,1.8,-8]]}'::jsonb),
+    ('tl-thermal-station-01', 'site-east-01', 'THERMAL', 'HEAT-EX-01', 'station', 'thermal-station', NULL, 1, NULL, NULL, 'outbound', NULL, '{"heatSource":"district"}'::jsonb),
+    ('tl-thermal-seg-01', 'site-east-01', 'THERMAL', 'THERM-SEG-01', 'supply', NULL, 'THERM-SEG-01', 2, 'HEAT-EX-01', 'BUILDING-02', 'supply', 'supply-water', '{"pipeSize":"DN200","insulation":"50mm rock wool","route_points":[[-76,1.2,34],[-30,1.2,22],[18,1.2,14],[62,1.2,20]]}'::jsonb),
+    ('tl-energy-air-01', 'site-east-01', 'ENERGY', 'AIR-STATION-01', 'station', 'air-compressor-station', NULL, 1, NULL, NULL, NULL, NULL, '{"medium":"compressed-air"}'::jsonb),
+    ('tl-energy-chiller-01', 'site-east-01', 'ENERGY', 'CHILLER-01', 'station', 'chiller-station', NULL, 2, NULL, NULL, NULL, NULL, '{"medium":"chilled-water"}'::jsonb)
+ON CONFLICT (site_id, system_code, asset_code, COALESCE(segment_code, '')) DO UPDATE SET
+    semantic_role=EXCLUDED.semantic_role,
+    station_kind=EXCLUDED.station_kind,
+    route_order=EXCLUDED.route_order,
+    from_asset_code=EXCLUDED.from_asset_code,
+    to_asset_code=EXCLUDED.to_asset_code,
+    flow_direction=EXCLUDED.flow_direction,
+    phase=EXCLUDED.phase,
+    properties=EXCLUDED.properties,
+    updated_at=NOW();
+
+INSERT INTO telemetry_points
+    (id, asset_id, point_code, name, metric_name, unit, data_type, protocol, address_ref, scale, frequency, warn_high, alarm_high) VALUES
+    ('point-substation-power', 'asset-substation', 'SUBSTATION-01.active_power', '总有功功率', 'active_power', 'kW', 'AI', 'Modbus-TCP', 'MTR-01/P', 1, '1m', 9800, 11000),
+    ('point-substation-energy', 'asset-substation', 'SUBSTATION-01.energy_kwh', '总电量', 'energy_kwh', 'kWh', 'AI', 'Modbus-TCP', 'MTR-01/E', 1, '15m', NULL, NULL),
+    ('point-air-energy', 'asset-air-station', 'AIR-STATION-01.energy_kwh', '空压站电耗', 'air_energy_kwh', 'kWh', 'AI', 'OPC-UA', 'AIR/E', 1, '15m', NULL, NULL),
+    ('point-air-pressure', 'asset-air-station', 'AIR-STATION-01.pressure', '供气压力', 'air_pressure', 'MPa', 'AI', 'OPC-UA', 'AIR/P', 1, '1m', 0.82, 0.9),
+    ('point-chiller-energy', 'asset-chiller-01', 'CHILLER-01.energy_kwh', '制冷站电耗', 'chiller_energy_kwh', 'kWh', 'AI', 'OPC-UA', 'CH/E', 1, '15m', NULL, NULL),
+    ('point-chiller-cop', 'asset-chiller-01', 'CHILLER-01.cop', '制冷站COP', 'chiller_cop', '', 'AI', 'OPC-UA', 'CH/COP', 1, '5m', NULL, NULL),
+    ('point-thermal-energy', 'asset-heat-ex-01', 'HEAT-EX-01.heat_gj', '供热量', 'thermal_energy_gj', 'GJ', 'AI', 'OPC-UA', 'HT/E', 1, '15m', NULL, NULL),
+    ('point-thermal-supply-temp', 'asset-heat-ex-01', 'HEAT-EX-01.supply_temp', '供水温度', 'supply_temp', 'C', 'AI', 'OPC-UA', 'HT/T1', 1, '1m', 95, 105)
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO telemetry_data (asset_code, point_code, metric_name, metric_value, raw_value, quality, topic, ts)
+SELECT asset_code, point_code, metric_name, metric_value, metric_value, 'GOOD', topic, NOW() - (idx || ' hours')::interval
+FROM (
+    SELECT gs AS idx, 'SUBSTATION-01' AS asset_code, 'SUBSTATION-01.active_power' AS point_code, 'active_power' AS metric_name,
+           6200 + 1800 * sin(gs / 3.2) + CASE WHEN gs BETWEEN 8 AND 17 THEN 950 ELSE 0 END AS metric_value, 'demo/energy' AS topic
+    FROM generate_series(0, 23) AS gs
+    UNION ALL
+    SELECT gs, 'SUBSTATION-01', 'SUBSTATION-01.energy_kwh', 'energy_kwh',
+           4800 + 620 * sin(gs / 4.0) + CASE WHEN gs BETWEEN 8 AND 17 THEN 900 ELSE 260 END, 'demo/energy'
+    FROM generate_series(0, 23) AS gs
+    UNION ALL
+    SELECT gs, 'AIR-STATION-01', 'AIR-STATION-01.energy_kwh', 'air_energy_kwh',
+           760 + 140 * sin(gs / 2.8) + CASE WHEN gs BETWEEN 7 AND 18 THEN 180 ELSE 60 END, 'demo/air'
+    FROM generate_series(0, 23) AS gs
+    UNION ALL
+    SELECT gs, 'CHILLER-01', 'CHILLER-01.energy_kwh', 'chiller_energy_kwh',
+           640 + 120 * sin(gs / 3.0) + CASE WHEN gs BETWEEN 10 AND 17 THEN 220 ELSE 50 END, 'demo/chiller'
+    FROM generate_series(0, 23) AS gs
+    UNION ALL
+    SELECT gs, 'HEAT-EX-01', 'HEAT-EX-01.heat_gj', 'thermal_energy_gj',
+           18 + 4 * sin(gs / 4.5), 'demo/thermal'
+    FROM generate_series(0, 23) AS gs
+) seed
+WHERE NOT EXISTS (
+    SELECT 1 FROM telemetry_data td
+    WHERE td.asset_code = seed.asset_code
+      AND td.metric_name = seed.metric_name
+      AND td.topic = seed.topic
+      AND td.ts >= NOW() - INTERVAL '25 hours'
+);
+
+INSERT INTO model_versions
+    (id, supplier_package_id, asset_code, slot_ref, model_ref, file_uri, file_format, file_size_bytes, checksum_sha256, version_label, status, metadata) VALUES
+    ('model-substation-demo-v1', NULL, 'SUBSTATION-01', 'SZ-09', 'models/stations/substation-demo.gltf', 'models/stations/substation-demo.gltf', 'gltf', 2600, 'demo-substation-sha256-placeholder', 'demo-v1', 'APPROVED', '{"source":"offline-seed","stationKind":"substation"}'::jsonb),
+    ('model-air-station-demo-v1', NULL, 'AIR-STATION-01', 'air_compressor_02', 'models/stations/air-compressor-demo.gltf', 'models/stations/air-compressor-demo.gltf', 'gltf', 2600, 'demo-air-sha256-placeholder', 'demo-v1', 'APPROVED', '{"source":"offline-seed","stationKind":"air-compressor-station"}'::jsonb),
+    ('model-chiller-demo-v1', NULL, 'CHILLER-01', 'SZ-10', 'models/stations/chiller-demo.gltf', 'models/stations/chiller-demo.gltf', 'gltf', 2600, 'demo-chiller-sha256-placeholder', 'demo-v1', 'APPROVED', '{"source":"offline-seed","stationKind":"chiller-station"}'::jsonb)
+ON CONFLICT (id) DO UPDATE SET
+    model_ref=EXCLUDED.model_ref,
+    file_uri=EXCLUDED.file_uri,
+    file_format=EXCLUDED.file_format,
+    file_size_bytes=EXCLUDED.file_size_bytes,
+    checksum_sha256=EXCLUDED.checksum_sha256,
+    metadata=EXCLUDED.metadata,
+    updated_at=NOW();
+
 -- 基地经纬度 (地图定位)；仅当为空时回填，不覆盖现场已填值
 UPDATE sites SET lat=31.298, lon=120.585 WHERE id='site-east-01' AND lat IS NULL;
 UPDATE sites SET lat=23.129, lon=113.264 WHERE site_code='SITE-SOUTH-02' AND lat IS NULL;
@@ -227,4 +473,247 @@ ON CONFLICT (id) DO NOTHING;
 INSERT INTO telemetry_points
     (id, asset_id, point_code, name, metric_name, unit, data_type, protocol, address_ref, scale, frequency, warn_high, alarm_high) VALUES
     ('point-ac02-pressure', 'asset-ac-02', 'air_compressor_02.pressure', '排气压力', 'pressure', 'bar', 'AI', 'Modbus-RTU', 'FC03@0x0010', 0.01, '1s', 8.5, 10.0)
+ON CONFLICT (id) DO NOTHING;
+
+-- ==========================================================================
+-- Claude Review 扩展：巡检、安全、视频、SCADA、3D 预设/标注
+-- 注：真实精模/摄像头/AI 模型/SCADA 连接在现场部署时替换默认配置
+-- ==========================================================================
+
+-- 维修工单增强：备件
+CREATE TABLE IF NOT EXISTS workorder_spare_parts (
+    id          TEXT PRIMARY KEY,
+    workorder_id TEXT NOT NULL REFERENCES workorders(id) ON DELETE CASCADE,
+    part_code   TEXT NOT NULL,
+    name        TEXT NOT NULL,
+    quantity    NUMERIC(10,2) DEFAULT 1,
+    unit        TEXT,
+    status      TEXT NOT NULL DEFAULT 'PLANNED',
+    metadata    JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_workorder_parts ON workorder_spare_parts(workorder_id);
+
+-- 维修工单审计日志（状态流转/派工/验收）
+CREATE TABLE IF NOT EXISTS workorder_audit_logs (
+    id          TEXT PRIMARY KEY,
+    workorder_id TEXT NOT NULL REFERENCES workorders(id) ON DELETE CASCADE,
+    action      TEXT NOT NULL,
+    actor       TEXT,
+    detail      JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_workorder_audit ON workorder_audit_logs(workorder_id, created_at DESC);
+
+-- 巡检路线
+CREATE TABLE IF NOT EXISTS inspection_routes (
+    id          TEXT PRIMARY KEY,
+    site_id     TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+    route_code  TEXT NOT NULL UNIQUE,
+    name        TEXT NOT NULL,
+    frequency   TEXT,
+    status      TEXT NOT NULL DEFAULT 'active',
+    points      JSONB NOT NULL DEFAULT '[]'::jsonb, -- [{asset_code, item_code, standard}]
+    metadata    JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_inspection_routes_site ON inspection_routes(site_id);
+
+-- 巡检记录
+CREATE TABLE IF NOT EXISTS inspection_records (
+    id          TEXT PRIMARY KEY,
+    route_id    TEXT NOT NULL REFERENCES inspection_routes(id) ON DELETE CASCADE,
+    asset_code  TEXT NOT NULL REFERENCES assets(asset_code) ON DELETE CASCADE,
+    item_code   TEXT NOT NULL,
+    result      TEXT NOT NULL DEFAULT 'normal', -- normal / abnormal / missed
+    value       TEXT,
+    note        TEXT,
+    photo_url   TEXT,
+    inspected_by TEXT,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_inspection_records_route ON inspection_records(route_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_inspection_records_asset ON inspection_records(asset_code);
+
+-- 安全：电子围栏/受限空间
+CREATE TABLE IF NOT EXISTS safety_fences (
+    id          TEXT PRIMARY KEY,
+    site_id     TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+    fence_code  TEXT NOT NULL UNIQUE,
+    name        TEXT NOT NULL,
+    fence_type  TEXT NOT NULL DEFAULT 'electronic', -- electronic / restricted / danger
+    geometry    JSONB NOT NULL DEFAULT '{}'::jsonb, -- {type:'polygon', coordinates:[[x,z],...]}
+    status      TEXT NOT NULL DEFAULT 'active',
+    metadata    JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_safety_fences_site ON safety_fences(site_id);
+
+-- 安全：作业票/人员定位/应急预案
+CREATE TABLE IF NOT EXISTS safety_permits (
+    id          TEXT PRIMARY KEY,
+    permit_code TEXT NOT NULL UNIQUE,
+    site_id     TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+    permit_type TEXT NOT NULL, -- hot_work / confined_space / height / electrical
+    asset_code  TEXT REFERENCES assets(asset_code) ON DELETE SET NULL,
+    worker_name TEXT NOT NULL,
+    supervisor  TEXT,
+    status      TEXT NOT NULL DEFAULT 'OPEN', -- OPEN / APPROVED / IN_PROGRESS / CLOSED
+    valid_from  TIMESTAMPTZ,
+    valid_to    TIMESTAMPTZ,
+    metadata    JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_safety_permits_site ON safety_permits(site_id);
+CREATE INDEX IF NOT EXISTS idx_safety_permits_status ON safety_permits(status);
+
+-- 视频：摄像头资产
+CREATE TABLE IF NOT EXISTS camera_assets (
+    id          TEXT PRIMARY KEY,
+    site_id     TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+    asset_code  TEXT NOT NULL UNIQUE REFERENCES assets(asset_code) ON DELETE CASCADE,
+    name        TEXT NOT NULL,
+    stream_url  TEXT,
+    ai_enabled  BOOLEAN NOT NULL DEFAULT FALSE,
+    ai_models   JSONB NOT NULL DEFAULT '[]'::jsonb, -- ['helmet','smoke','intrusion']
+    status      TEXT NOT NULL DEFAULT 'online',
+    location    JSONB NOT NULL DEFAULT '{}'::jsonb, -- {x,y,z}
+    metadata    JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_camera_assets_site ON camera_assets(site_id);
+
+-- 视频：AI 事件
+CREATE TABLE IF NOT EXISTS ai_events (
+    id          TEXT PRIMARY KEY,
+    camera_asset_code TEXT NOT NULL REFERENCES assets(asset_code) ON DELETE CASCADE,
+    event_type  TEXT NOT NULL,
+    confidence  NUMERIC(5,2),
+    snapshot_url TEXT,
+    status      TEXT NOT NULL DEFAULT 'OPEN',
+    processed_by TEXT,
+    processed_at TIMESTAMPTZ,
+    metadata    JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ai_events_camera ON ai_events(camera_asset_code, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ai_events_status ON ai_events(status);
+
+-- SCADA/上位机适配登记
+CREATE TABLE IF NOT EXISTS scada_adapters (
+    id          TEXT PRIMARY KEY,
+    site_id     TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+    name        TEXT NOT NULL,
+    protocol    TEXT NOT NULL, -- modbus-tcp / opc-ua / scada-rest / mqtt-bridge
+    endpoint    TEXT,
+    config      JSONB NOT NULL DEFAULT '{}'::jsonb,
+    status      TEXT NOT NULL DEFAULT 'unknown',
+    last_seen_at TIMESTAMPTZ,
+    metadata    JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_scada_adapters_site ON scada_adapters(site_id);
+
+-- 3D 视角预设
+CREATE TABLE IF NOT EXISTS view_presets (
+    id          TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    role        TEXT, -- SUPER_ADMIN/ADMIN/OPERATOR/VIEWER/null=public
+    site_code   TEXT,
+    camera_position JSONB NOT NULL, -- {x,y,z}
+    target      JSONB NOT NULL,     -- {x,y,z}
+    fov         NUMERIC(5,2) DEFAULT 60,
+    metadata    JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_view_presets_role ON view_presets(role);
+
+-- 3D 标注批注
+CREATE TABLE IF NOT EXISTS scene_annotations (
+    id          TEXT PRIMARY KEY,
+    asset_code  TEXT REFERENCES assets(asset_code) ON DELETE CASCADE,
+    author      TEXT,
+    text        TEXT NOT NULL,
+    position    JSONB NOT NULL, -- {x,y,z}
+    color       TEXT DEFAULT '#f2c66d',
+    resolved    BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_scene_annotations_asset ON scene_annotations(asset_code);
+
+-- 数据大屏轮播配置
+CREATE TABLE IF NOT EXISTS big_screen_playlists (
+    id          TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    site_code   TEXT,
+    pages       JSONB NOT NULL DEFAULT '[]'::jsonb, -- [{pageId, durationSec}]
+    is_default  BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 安全专题图层绑定（复用 topic_layer_bindings 结构，system_code='SAFETY'）
+-- 默认演示：在 B 区增加一个安全围栏与一处受限空间作业票
+INSERT INTO assets (id, site_id, parent_id, asset_code, name, asset_type, level_code, gateway_id, model_ref, location, status) VALUES
+    ('asset-safety-fence-01', 'site-east-01', 'asset-zone-b', 'SAFETY-FENCE-01', 'B区电子围栏', 'SAFETY_FENCE', 'COMPONENT', 'gw-zoneb-01', 'safety_fence', 'Zone B', 'NORMAL'),
+    ('asset-confined-space-01', 'site-east-01', 'asset-zone-b', 'CONFINED-SPACE-01', '受限空间 A1', 'CONFINED_SPACE', 'COMPONENT', 'gw-zoneb-01', 'confined_space', 'Zone B / Tank A1', 'NORMAL')
+ON CONFLICT (asset_code) DO NOTHING;
+
+INSERT INTO topic_layer_bindings
+    (id, site_id, system_code, asset_code, semantic_role, station_kind, segment_code, route_order, from_asset_code, to_asset_code, flow_direction, phase, properties) VALUES
+    ('tl-safety-fence-01', 'site-east-01', 'SAFETY', 'SAFETY-FENCE-01', 'fence', NULL, NULL, 1, NULL, NULL, NULL, NULL, '{"fenceType":"electronic","alertOnBreach":true}'::jsonb),
+    ('tl-safety-confined-01', 'site-east-01', 'SAFETY', 'CONFINED-SPACE-01', 'confined_space', NULL, NULL, 2, NULL, NULL, NULL, NULL, '{"permitRequired":true,"maxOccupancy":2}'::jsonb)
+ON CONFLICT (site_id, system_code, asset_code, COALESCE(segment_code, '')) DO UPDATE SET
+    semantic_role=EXCLUDED.semantic_role,
+    properties=EXCLUDED.properties,
+    updated_at=NOW();
+
+-- 默认巡检路线：B 区空压机房日常点检
+INSERT INTO inspection_routes (id, site_id, route_code, name, frequency, status, points, metadata) VALUES
+    ('route-zoneb-daily', 'site-east-01', 'ROUTE-ZONEB-DAILY', 'B区空压机房日常巡检', 'daily', 'active',
+     '[{"asset_code":"air_compressor_02","item_code":"pressure","standard":"6.0-8.5 bar"},
+       {"asset_code":"air_compressor_02","item_code":"temperature","standard":"< 85 C"},
+       {"asset_code":"SUBSTATION-01","item_code":"active_power","standard":"< 11000 kW"}]'::jsonb,
+     '{"source":"default-seed"}'::jsonb)
+ON CONFLICT (route_code) DO NOTHING;
+
+-- 默认摄像头：南门入口（演示用 AI 事件）
+INSERT INTO assets (id, site_id, parent_id, asset_code, name, asset_type, level_code, gateway_id, model_ref, location, status) VALUES
+    ('asset-camera-south', 'site-east-01', 'asset-zone-b', 'CAMERA-SOUTH-01', '南门 AI 摄像头', 'CAMERA', 'DEVICE', 'gw-zoneb-01', 'camera_pole', 'Zone B / South Gate', 'NORMAL')
+ON CONFLICT (asset_code) DO NOTHING;
+
+INSERT INTO camera_assets (id, site_id, asset_code, name, stream_url, ai_enabled, ai_models, status, location, metadata) VALUES
+    ('camera-south-01', 'site-east-01', 'CAMERA-SOUTH-01', '南门 AI 摄像头', 'https://demo.example.com/stream/camera-south-01.m3u8', TRUE,
+     '["helmet","smoke","intrusion"]'::jsonb, 'online',
+     '{"x":-60,"y":3,"z":-60}'::jsonb,
+     '{"source":"default-seed","note":"stream_url 为占位，现场部署时替换真实流地址"}'::jsonb)
+ON CONFLICT (asset_code) DO NOTHING;
+
+-- 默认 SCADA 适配器登记
+INSERT INTO scada_adapters (id, site_id, name, protocol, endpoint, config, status, metadata) VALUES
+    ('scada-zoneb-modbus', 'site-east-01', 'B区 Modbus-TCP 网关', 'modbus-tcp', '192.168.1.100:502',
+     '{"slaveId":1,"pollIntervalMs":1000}'::jsonb, 'unknown',
+     '{"source":"default-seed","note":"endpoint 为占位"}'::jsonb)
+ON CONFLICT (id) DO NOTHING;
+
+-- 默认 3D 视角预设（领导观/工艺/夜间）
+INSERT INTO view_presets (id, name, role, site_code, camera_position, target, fov, metadata) VALUES
+    ('preset-leader', '领导观', NULL, 'SITE-EAST-01', '{"x":180,"y":120,"z":180}'::jsonb, '{"x":0,"y":0,"z":0}'::jsonb, 60, '{"source":"default-seed"}'::jsonb),
+    ('preset-process', '工艺视角', NULL, 'SITE-EAST-01', '{"x":0,"y":80,"z":220}'::jsonb, '{"x":0,"y":0,"z":0}'::jsonb, 50, '{"source":"default-seed"}'::jsonb),
+    ('preset-night', '夜间模式', NULL, 'SITE-EAST-01', '{"x":-150,"y":100,"z":-150}'::jsonb, '{"x":0,"y":0,"z":0}'::jsonb, 60, '{"source":"default-seed"}'::jsonb)
+ON CONFLICT (id) DO NOTHING;
+
+-- 大屏轮播默认配置
+INSERT INTO big_screen_playlists (id, name, site_code, pages, is_default) VALUES
+    ('playlist-default', '默认轮播', 'SITE-EAST-01',
+     '[{"pageId":"cockpit","durationSec":30},{"pageId":"energy","durationSec":20},{"pageId":"alarms","durationSec":20}]'::jsonb,
+     TRUE)
 ON CONFLICT (id) DO NOTHING;

@@ -1,0 +1,10 @@
+site_code,system_code,asset_code,semantic_role,station_kind,segment_code,route_order,from_asset_code,to_asset_code,flow_direction,phase
+SITE-SYNTH-01,ENERGY,B01,asset,building,,,,,,
+SITE-SYNTH-01,ENERGY,B02,asset,building,,,,,,
+SITE-SYNTH-01,ENERGY,B03,asset,building,,,,,,
+SITE-SYNTH-01,ENERGY,B04,asset,building,,,,,,
+SITE-SYNTH-01,ENERGY,B05,asset,building,,,,,,
+SITE-SYNTH-01,ELECTRICAL,B01,segment,,ELEC-B01-B02,1,B01,B02,outbound,A/B/C
+SITE-SYNTH-01,ELECTRICAL,B02,segment,,ELEC-B02-B03,2,B02,B03,outbound,A/B/C
+SITE-SYNTH-01,ELECTRICAL,B03,segment,,ELEC-B03-B04,3,B03,B04,outbound,A/B/C
+SITE-SYNTH-01,ELECTRICAL,B04,segment,,ELEC-B04-B05,4,B04,B05,outbound,A/B/C

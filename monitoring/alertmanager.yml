@@ -1,0 +1,17 @@
+# Alertmanager 路由示例：只打印到日志，生产请接入企业微信/钉钉/飞书/PagerDuty
+global:
+  smtp_smarthost: 'localhost:25'
+  smtp_from: 'alert@example.com'
+
+route:
+  group_by: ['alertname']
+  group_wait: 10s
+  group_interval: 10s
+  repeat_interval: 1h
+  receiver: 'default'
+
+receivers:
+  - name: 'default'
+    webhook_configs:
+      - url: 'http://localhost:5001/webhook'
+        send_resolved: true
