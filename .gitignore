@@ -26,6 +26,12 @@ node_modules/
 .stylelintcache
 .vite-cache/
 web/.vite-cache/
+# Playwright 测试产物(运行时生成,不入库)
+web/test-results/
+web/playwright-report/
+web/blob-report/
+test-results/
+playwright-report/
 frontend/vendor/
 *.min.js
 
