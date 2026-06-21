@@ -5,8 +5,10 @@ import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 
 // 统一模型加载器：支持 glTF/glb（含 Draco/KTX2）、自动处理坐标归一化与 LOD 占位。
 // 真实精模路径未配置时返回占位几何体，并在 metadata.note 中标识。
+// 解码器/转码器路径遵循 Vite base(本项目 base:'./')，外网子路径部署也能正确拉取
+const BASE = import.meta.env.BASE_URL || './';
 const dracoLoader = new DRACOLoader();
-dracoLoader.setDecoderPath('/vendor/draco/');
+dracoLoader.setDecoderPath(`${BASE}vendor/draco/`);
 
 let ktx2Loader = null;
 
@@ -15,7 +17,7 @@ export function createModelLoader(renderer) {
   loader.setDRACOLoader(dracoLoader);
   if (renderer) {
     ktx2Loader = new KTX2Loader();
-    ktx2Loader.setTranscoderPath('/vendor/basis/');
+    ktx2Loader.setTranscoderPath(`${BASE}vendor/basis/`);
     ktx2Loader.detectSupport(renderer);
     loader.setKTX2Loader(ktx2Loader);
   }

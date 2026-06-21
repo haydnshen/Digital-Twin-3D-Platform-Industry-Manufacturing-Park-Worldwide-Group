@@ -775,6 +775,35 @@ new ResizeObserver(() => {
 }).observe(stageEl);
 resize();
 
+// ── 移动端动态视口高度：--vh 修正微信/Safari 把 100vh 算进底部工具栏 ──
+function setVh() {
+  document.documentElement.style.setProperty('--vh', `${(window.innerHeight || document.documentElement.clientHeight || 720) * 0.01}px`);
+}
+setVh();
+// window resize 真正联动 3D 渲染器（此前 ui/layout.js 未监听 window resize，光 dispatch 没人接）
+window.addEventListener('resize', () => { setVh(); resize(); });
+// 横竖屏切换：等旋转稳定后重算高度 + 联动 3D 渲染器 aspect/分辨率
+window.addEventListener('orientationchange', () => setTimeout(() => { setVh(); resize(); }, 250));
+// 布局(媒体查询)切换/首屏后强制触发一次 resize，逼迫渲染器按手机实际宽高重绘
+setTimeout(() => window.dispatchEvent(new Event('resize')), 300);
+
+// ── 移动端汉堡菜单：点击展开/收起左侧抽屉（严格 click，外部点击/选中菜单自动收起） ──
+const mobileMenuToggle = document.getElementById('mobile-menu-toggle');
+if (mobileMenuToggle) {
+  mobileMenuToggle.addEventListener('click', (e) => {
+    e.stopPropagation();
+    document.body.classList.toggle('nav-open');
+  });
+  document.addEventListener('click', (e) => {
+    if (!document.body.classList.contains('nav-open')) return;
+    const left = document.getElementById('side-left');
+    if (left && !left.contains(e.target) && !mobileMenuToggle.contains(e.target)) document.body.classList.remove('nav-open');
+  });
+  document.getElementById('platform-module-nav')?.addEventListener('click', (e) => {
+    if (e.target.closest('[data-page-id]')) document.body.classList.remove('nav-open');
+  });
+}
+
 // ESC / 点击"L1 园区宏观"按钮回到 L1
 function bindBackToCampus() {
   document.addEventListener('keydown', (e) => {
@@ -807,29 +836,58 @@ function init3DTools() {
   bar.className = 'dt3d-tools';
   bar.innerHTML = `
     <select id="view-preset-select" title="视角预设"><option value="">视角预设</option></select>
-    <button id="clip-x" type="button" title="X 剖切">X 剖</button>
-    <button id="clip-y" type="button" title="Y 剖切">Y 剖</button>
-    <button id="clip-z" type="button" title="Z 剖切">Z 剖</button>
-    <button id="clip-off" type="button" title="关闭剖切">关剖</button>
-    <input id="clip-offset" type="range" min="-200" max="200" value="0" title="剖切偏移" />
-    <button id="explode-toggle" type="button" title="爆炸图">爆炸图</button>
-    <button id="annotate-toggle" type="button" title="添加标注">+标注</button>
-    <div class="measure-toolbar">
-      <span title="测量">测</span>
-      <button id="measure-distance" type="button" title="距离">距离</button>
-      <button id="measure-area" type="button" title="面积">面积</button>
-      <button id="measure-angle" type="button" title="角度">角度</button>
-      <button id="measure-height" type="button" title="高度">高度</button>
-      <button id="measure-clear" type="button" title="清除">清除</button>
-    </div>
-    <button id="xray-toggle" type="button" title="X-Ray">X-Ray</button>
-    <button id="fps-roam-toggle" type="button" title="第一人称漫游">漫游</button>
-    <button id="mode-day" type="button" title="日间">日间</button>
-    <button id="mode-night" type="button" title="夜间">夜间</button>
-    <button id="mode-rain" type="button" title="雨天">雨</button>
-    <button id="mode-fog" type="button" title="雾天">雾</button>
+    <button id="xray-toggle" type="button" title="X-Ray 透视">X-Ray</button>
     <button id="point-tags-toggle" type="button" title="实时测点标签">测点</button>
-    <button id="alarm-flash-test" type="button" title="报警闪烁测试">告警闪</button>
+    <button id="fps-roam-toggle" type="button" title="第一人称漫游">漫游</button>
+    <div class="dt3d-dropdown" data-dropdown="env">
+      <button type="button" class="dt3d-dropdown-trigger" title="日间/夜间/天气">环境特效 ▾</button>
+      <div class="dt3d-dropdown-menu">
+        <div class="dt3d-group-row">
+          <button id="mode-day" type="button" title="日间">日间</button>
+          <button id="mode-night" type="button" title="夜间">夜间</button>
+          <button id="mode-rain" type="button" title="雨天">雨</button>
+          <button id="mode-fog" type="button" title="雾天">雾</button>
+        </div>
+      </div>
+    </div>
+    <div class="dt3d-dropdown" data-dropdown="more">
+      <button type="button" class="dt3d-dropdown-trigger" title="剖切/爆炸图/标注测量">更多工具 ▾</button>
+      <div class="dt3d-dropdown-menu">
+        <div class="dt3d-group">
+          <span class="dt3d-group-label">剖切</span>
+          <div class="dt3d-group-row">
+            <button id="clip-x" type="button" title="X 剖切">X 剖</button>
+            <button id="clip-y" type="button" title="Y 剖切">Y 剖</button>
+            <button id="clip-z" type="button" title="Z 剖切">Z 剖</button>
+            <button id="clip-off" type="button" title="关闭剖切">关剖</button>
+          </div>
+          <input id="clip-offset" type="range" min="-200" max="200" value="0" title="剖切偏移" />
+        </div>
+        <button id="explode-toggle" type="button" title="爆炸图">爆炸图</button>
+        <div class="dt3d-group">
+          <span class="dt3d-group-label">标注 / 测量</span>
+          <div class="dt3d-group-row">
+            <button id="annotate-toggle" type="button" title="添加标注">+标注</button>
+            <button id="measure-distance" type="button" title="距离">距离</button>
+            <button id="measure-area" type="button" title="面积">面积</button>
+            <button id="measure-angle" type="button" title="角度">角度</button>
+            <button id="measure-height" type="button" title="高度">高度</button>
+            <button id="measure-clear" type="button" title="清除">清除</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="dt3d-dropdown" data-dropdown="theme">
+      <button type="button" class="dt3d-dropdown-trigger" title="切换视觉风格">视觉风格 ▾</button>
+      <div class="dt3d-dropdown-menu">
+        <div class="dt3d-group-row">
+          <button type="button" data-theme-set="" class="active">标准深色</button>
+          <button type="button" data-theme-set="cyberpunk">赛博霓虹</button>
+          <button type="button" data-theme-set="glass">科幻毛玻璃</button>
+          <button type="button" data-theme-set="executive">现代商务</button>
+        </div>
+      </div>
+    </div>
   `;
   stageEl.appendChild(bar);
 
@@ -910,14 +968,38 @@ function init3DTools() {
     showToast(active ? '实时测点标签已开启' : '实时测点标签已关闭');
   };
 
-  // 报警闪烁测试：随机高亮一个可见设备
-  bar.querySelector('#alarm-flash-test').onclick = () => {
-    const assets = [];
-    scene.traverse((obj) => { if (obj.isMesh && obj.userData.assetCode) assets.push(obj.userData.assetCode); });
-    const code = assets[Math.floor(Math.random() * assets.length)] || 'air_compressor_02';
-    const ok = alarmFlasher.flash(code, 6000);
-    showToast(ok ? `已定位并闪烁报警：${code}` : '未找到对应三维对象', ok ? 'warn' : 'danger');
-  };
+  // 下拉菜单：点击触发器切换 .open；点击工具栏外部收起；切换互斥；内部按钮点击不收起（严格 click，无 hover）
+  bar.querySelectorAll('.dt3d-dropdown').forEach((dd) => {
+    const trigger = dd.querySelector('.dt3d-dropdown-trigger');
+    trigger.addEventListener('click', () => {
+      const wasOpen = dd.classList.contains('open');
+      bar.querySelectorAll('.dt3d-dropdown.open').forEach((o) => { if (o !== dd) o.classList.remove('open'); });
+      dd.classList.toggle('open', !wasOpen);
+    });
+  });
+  document.addEventListener('click', (e) => {
+    if (bar.contains(e.target)) return;
+    bar.querySelectorAll('.dt3d-dropdown.open').forEach((o) => o.classList.remove('open'));
+  });
+
+  // 视觉风格切换：<html data-theme> 驱动 CSS 变量全局换肤；localStorage 记忆；默认标准深色(data-theme 不设)
+  const VISUAL_THEMES = ['cyberpunk', 'glass', 'executive'];
+  const VISUAL_THEME_KEY = 'twin-visual-theme';
+  function applyVisualTheme(theme) {
+    if (VISUAL_THEMES.includes(theme)) document.documentElement.dataset.theme = theme;
+    else delete document.documentElement.dataset.theme;
+    bar.querySelectorAll('[data-theme-set]').forEach((b) => b.classList.toggle('active', b.dataset.themeSet === (theme || '')));
+  }
+  applyVisualTheme(localStorage.getItem(VISUAL_THEME_KEY) || '');
+  bar.querySelectorAll('[data-theme-set]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const theme = btn.dataset.themeSet;
+      applyVisualTheme(theme);
+      if (theme) localStorage.setItem(VISUAL_THEME_KEY, theme); else localStorage.removeItem(VISUAL_THEME_KEY);
+      btn.closest('.dt3d-dropdown')?.classList.remove('open');
+      showToast(`视觉风格：${btn.textContent.trim()}`);
+    });
+  });
 
   // 点击画布放置标注（仅标注模式下触发，且阻止拾取）
   renderer.domElement.addEventListener('pointerdown', (e) => {

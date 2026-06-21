@@ -2,11 +2,13 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>数字孪生 · 轻量化跨行业三维平台</title>
   <!-- layout.css 由 src/main.js 通过 import 引入 (Vite 处理与打包) -->
 </head>
 <body>
+  <!-- 移动端汉堡菜单（桌面隐藏，<768px 显示，点击展开/收起左侧抽屉） -->
+  <button class="mobile-menu-toggle" id="mobile-menu-toggle" type="button" aria-label="展开/收起菜单">☰</button>
   <!-- 三区控制室布局：窄左栏 + 宽中屏画布 + 窄右栏 + 画布外底部面板 -->
   <div id="app">
     <!-- 左栏：层级与图层控制 -->

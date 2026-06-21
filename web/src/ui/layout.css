@@ -23,7 +23,7 @@
   --font-mono: "Sarasa Mono SC", "Cascadia Code", "Consolas", ui-monospace, monospace;
 }
 * { box-sizing: border-box; }
-html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+html, body { width: 100%; height: 100%; height: calc(var(--vh, 1vh) * 100); margin: 0; overflow: hidden; }
 body { background: var(--bg); color: var(--text); font-family: var(--font-ui); font-size: var(--fs-sm); line-height: 1.45; }
 button { font: inherit; color: inherit; cursor: pointer; }
 input { font: inherit; }
@@ -67,8 +67,9 @@ canvas { display: block; }
 .side .card h4 { font-size: var(--fs-xs); margin-bottom: 5px; }
 .side .primary-btn { min-height: 26px; font-size: var(--fs-xs); }
 .left-collapsed .side-left .side-body, .right-collapsed .side-right .side-body { display: none; }
-.side-toggle { position: absolute; top: 7px; height: 20px; width: 20px; padding: 0; border: 1px solid var(--line); border-radius: 7px; background: rgba(255,255,255,.05); color: var(--muted); font-size: var(--fs-md); z-index: 2; }
-.side-left .side-toggle { right: 7px; } .side-right .side-toggle { left: 7px; }
+.side-toggle { position: absolute; top: 6px; height: 26px; width: 26px; padding: 0; border: 1px solid var(--line-2); border-radius: 8px; background: var(--panel-2); color: var(--text); font-size: 14px; line-height: 1; z-index: 8; box-shadow: 0 2px 6px rgba(0,0,0,.35); }
+.side-toggle:hover { background: var(--panel); border-color: var(--accent); }
+.side-left .side-toggle { right: 6px; } .side-right .side-toggle { left: 6px; }
 
 .brand { display: flex; align-items: center; gap: 9px; padding: 3px 2px 8px; }
 .brand strong { display: block; font-size: var(--fs-lg); letter-spacing: .02em; }
@@ -118,7 +119,7 @@ canvas { display: block; }
 .dh-name { color: var(--text); font-size: var(--fs-md); font-weight: 600; }
 .dh-src { float: right; color: var(--accent); font-size: var(--fs-xs); font-weight: 400; }
 .mini-btn { border: 1px solid var(--line-2); border-radius: 999px; padding: 2px 9px; font-size: var(--fs-xs); color: var(--accent); background: rgba(229,231,235,.12); }
-.detail-list { display: grid; gap: 7px; max-height: calc(100vh - 150px); overflow: auto; }
+.detail-list { display: grid; gap: 7px; max-height: calc(100dvh - 150px); overflow: auto; }
 
 .gauge-row { display: flex; justify-content: center; }
 .gauge-wrap { text-align: center; }
@@ -287,7 +288,7 @@ canvas { display: block; }
 .modal { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.62); backdrop-filter: blur(4px); }
 .modal[hidden] { display: none; }
 .modal-card { position: relative; width: min(420px, calc(100vw - 32px)); border: 1px solid var(--line-2); border-radius: 14px; background: var(--panel); padding: 16px; display: grid; gap: 10px; box-shadow: 0 24px 60px rgba(0,0,0,.6); }
-.modal-card.wide { width: min(460px, calc(100vw - 32px)); max-height: 90vh; overflow: auto; }
+.modal-card.wide { width: min(460px, calc(100vw - 32px)); max-height: 90dvh; overflow: auto; }
 .modal-card h3 { margin: 0; font-size: var(--fs-lg); color: var(--text); }
 .modal-card p { margin: 0; font-size: var(--fs-xs); }
 .modal-close { position: absolute; right: 10px; top: 8px; width: 23px; height: 23px; border: 1px solid var(--line); border-radius: 7px; background: rgba(255,255,255,.05); color: var(--muted); }
@@ -385,7 +386,7 @@ canvas { display: block; }
 .slot-review-row.previewed { border-color: var(--accent); background: rgba(229,231,235,.12); }
 
 /* 园区地图弹窗 (Leaflet) */
-.map-card { position: relative; width: min(880px, calc(100vw - 40px)); height: min(620px, calc(100vh - 60px));
+.map-card { position: relative; width: min(880px, calc(100vw - 40px)); height: min(620px, calc(100dvh - 60px));
   display: flex; flex-direction: column; gap: 8px; padding: 14px;
   border: 1px solid var(--line-2); border-radius: 14px; background: var(--panel); box-shadow: 0 24px 60px rgba(0,0,0,.6); }
 .map-card h3 { margin: 0; font-size: var(--fs-lg); color: var(--text); }
@@ -465,8 +466,60 @@ canvas { display: block; }
 .dt3d-tools button:hover { background: var(--panel); }
 .dt3d-tools button.active { border-color: var(--gold); color: var(--gold); }
 .dt3d-tools input[type="range"] { width: 80px; padding: 0; }
-.dt3d-tools .measure-toolbar { display: flex; gap: 4px; align-items: center; }
-.dt3d-tools .measure-toolbar button { min-width: 36px; }
+.dt3d-tools .dt3d-dropdown { position: relative; }
+.dt3d-tools .dt3d-dropdown-trigger { white-space: nowrap; }
+.dt3d-tools .dt3d-dropdown-menu {
+  position: absolute; top: calc(100% + 6px); right: 0;
+  min-width: 260px; max-width: calc(100vw - 16px);
+  padding: 10px; gap: 10px;
+  border: 1px solid var(--line); border-radius: 10px;
+  background: rgba(20,22,27,.94); backdrop-filter: blur(10px);
+  box-shadow: 0 14px 36px rgba(0,0,0,.5);
+  display: none; flex-direction: column; z-index: 20;
+}
+.dt3d-tools .dt3d-dropdown.open .dt3d-dropdown-menu { display: flex; }
+.dt3d-tools .dt3d-dropdown.open .dt3d-dropdown-trigger { border-color: var(--gold); color: var(--gold); }
+.dt3d-tools .dt3d-group { display: flex; flex-direction: column; gap: 6px; }
+.dt3d-tools .dt3d-group-label { font-size: var(--fs-xs); color: var(--muted); letter-spacing: .5px; }
+.dt3d-tools .dt3d-group-row { display: flex; flex-wrap: wrap; gap: 4px; }
+/* 视觉风格下拉：选项纵向排列(每行一个全宽)，确保 4 个主题全可见、不被挤压 */
+.dt3d-tools .dt3d-dropdown[data-dropdown="theme"] .dt3d-group-row { flex-direction: column; align-items: stretch; }
+.dt3d-tools .dt3d-dropdown[data-dropdown="theme"] .dt3d-group-row button { width: 100%; text-align: left; white-space: nowrap; }
+.dt3d-tools .dt3d-dropdown-menu input[type="range"] { width: 100%; padding: 0; }
+
+/* ========== 视觉风格换肤：<html data-theme="..."> 驱动 CSS 变量，一键全局换肤 ========== */
+/* A · 赛博霓虹暗黑 (Cyberpunk Neon Dark) */
+[data-theme="cyberpunk"] {
+  --bg:#050608; --bg-2:#0a0c10; --panel:#0c0f14; --panel-2:#11151c;
+  --line:rgba(34,211,238,.18); --line-2:rgba(34,211,238,.42);
+  --text:#dff6fb; --muted:#5b7682; --accent:#22d3ee; --cyan:#22d3ee; --gold:#fb923c;
+}
+[data-theme="cyberpunk"] .dt3d-tools,
+[data-theme="cyberpunk"] .dt3d-dropdown-menu { box-shadow: 0 0 12px rgba(34,211,238,.30), 0 0 2px rgba(34,211,238,.60), 0 12px 30px rgba(0,0,0,.55); }
+[data-theme="cyberpunk"] .dt3d-tools button.active { box-shadow: 0 0 10px rgba(34,211,238,.55); }
+
+/* B · 科幻毛玻璃 (Sci-Fi Glassmorphism) */
+[data-theme="glass"] {
+  --bg:#0b1220; --bg-2:#0e1729;
+  --panel:rgba(15,23,42,.45); --panel-2:rgba(30,41,59,.55);
+  --line:rgba(255,255,255,.10); --line-2:rgba(255,255,255,.18);
+  --text:#f1f5f9; --muted:#94a3b8; --accent:#38bdf8; --cyan:#7dd3fc; --gold:#fbbf24;
+}
+[data-theme="glass"] .side, [data-theme="glass"] .platform-card, [data-theme="glass"] .card,
+[data-theme="glass"] .dt3d-tools, [data-theme="glass"] .dt3d-dropdown-menu {
+  backdrop-filter: blur(14px) saturate(150%); -webkit-backdrop-filter: blur(14px) saturate(150%);
+  box-shadow: 0 8px 32px rgba(2,6,23,.40), inset 0 1px 0 rgba(255,255,255,.10);
+}
+
+/* C · 现代商务驾驶舱 (Modern Executive Dashboard) */
+[data-theme="executive"] {
+  --bg:#1c1f24; --bg-2:#21252b; --panel:#23272e; --panel-2:#2b3038;
+  --line:rgba(255,255,255,.07); --line-2:rgba(255,255,255,.12);
+  --text:#e6e9ee; --muted:#9aa3af; --accent:#8ab4f8; --cyan:#8ab4f8; --gold:#d4b483;
+}
+[data-theme="executive"] .platform-card { box-shadow: 0 1px 2px rgba(0,0,0,.30), 0 1px 3px rgba(0,0,0,.20); }
+[data-theme="executive"] .dt3d-dropdown-menu { box-shadow: 0 8px 24px rgba(0,0,0,.32), 0 2px 6px rgba(0,0,0,.22); }
+[data-theme="executive"] .dt3d-tools { box-shadow: 0 2px 6px rgba(0,0,0,.28); }
 .scene-annotation { z-index: 16; box-shadow: 0 2px 8px rgba(0,0,0,.4); }
 
 /* Measurement overlays */
@@ -544,26 +597,58 @@ dialog::backdrop { background: rgba(0,0,0,.75); }
 .platform-page[data-layout="cockpit"] .platform-card-scene { min-height: 220px; }
 
 
-/* Mobile responsive skeleton */
-@media (max-width: 768px) {
+/* 移动端汉堡菜单按钮（桌面隐藏，<768px 显示） */
+.mobile-menu-toggle {
+  display: none; position: fixed; top: 8px; left: 8px; z-index: 96;
+  width: 38px; height: 38px; border: 1px solid var(--line-2); border-radius: 9px;
+  background: rgba(20,22,27,.92); backdrop-filter: blur(8px); color: var(--text);
+  font-size: 18px; line-height: 1; cursor: pointer;
+}
+.mobile-menu-toggle:active { background: var(--panel); }
+
+/* 平板/手机 (≤1024px)：3D 全屏背景 + 左右面板半透明浮层 + 平台卡片单列 */
+@media (max-width: 1024px) {
   :root { --side-w: 0px; --rail-w: 0px; }
-  #app { grid-template-columns: 0 1fr 0; }
-  #app.left-collapsed, #app.right-collapsed, #app.left-collapsed.right-collapsed { grid-template-columns: 0 1fr 0; }
-  .side { display: none; }
-  .site-hud { top: 8px; min-width: auto; width: calc(100% - 16px); grid-template-columns: 1fr 1fr; }
-  .dt3d-tools { right: 4px; top: 4px; max-width: calc(100% - 8px); }
+  /* 1. 主容器退化为 block，彻底干掉桌面三栏网格(防 3D 被挤成 0 宽) */
+  #app, #app.left-collapsed, #app.right-collapsed, #app.left-collapsed.right-collapsed {
+    display: block !important; position: relative; width: 100vw; height: 100vh; overflow: hidden;
+  }
+  .mobile-menu-toggle { display: none !important; } /* 改用浮层面板，不再用汉堡抽屉 */
+  /* 2. 3D 画布：绝对定位全屏底层背景，撑满整屏防挤压(不依赖网格) */
+  #stage, .stage {
+    position: absolute !important; top: 0; left: 0; width: 100vw !important; height: 100vh !important;
+    min-width: 0; padding: 0; z-index: 1;
+  }
+  #stage canvas { width: 100% !important; height: 100% !important; }
+  /* 3. 左右面板转半透明浮层：绝对定位浮在 3D 之上；限高 + 内部可滚动(修复手机触摸滑动死锁) */
+  #side-left, #side-right {
+    position: absolute !important; z-index: 10 !important;
+    width: 90vw !important; height: auto !important; max-height: 42vh !important;
+    background: rgba(16, 20, 31, 0.85) !important;
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    border: 1px solid var(--line); border-radius: 10px;
+    overflow-y: auto !important; overflow-x: hidden;
+    pointer-events: auto !important; -webkit-overflow-scrolling: touch; touch-action: pan-y;
+    transform: none !important; box-shadow: 0 8px 28px rgba(0,0,0,.45);
+  }
+  #side-left { top: 48px; left: 5vw; bottom: auto; }        /* 贴上(避开顶部 HUD) */
+  #side-right { bottom: 10px; left: 5vw; top: auto; }        /* 贴下 */
+  body.nav-open::after { display: none !important; }         /* 旧抽屉遮罩残留在此断点失效 */
+  /* HUD/工具栏/平台浮层浮于面板之上 */
+  .site-hud { position: absolute; top: 8px; left: 5vw; width: 90vw; grid-template-columns: 1fr 1fr; z-index: 20; }
+  .dt3d-tools { right: 4px; top: 4px; max-width: calc(100% - 8px); z-index: 20; }
   .dt3d-tools button, .dt3d-tools select { padding: 3px 5px; font-size: 10px; }
-  .platform-workspace { inset: 4px; padding: 6px; }
-  .platform-page-grid { gap: 6px; }
-  .platform-card { padding: 6px; }
+  .platform-workspace { inset: 0; padding: 6px; z-index: 15; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
+  /* 平台页卡片单列堆叠(!important 覆盖 applyGrid 内联 gridColumn) */
+  .platform-page-grid { grid-template-columns: 1fr !important; gap: 6px; }
+  .platform-card { padding: 6px; grid-column: 1 / -1 !important; grid-row: auto !important; }
   .platform-card h4 { font-size: 12px; }
   .big-screen-toolbar { bottom: 8px; right: 8px; }
 }
 
-/* Tablet */
-@media (min-width: 769px) and (max-width: 1200px) {
-  :root { --side-w: 180px; }
-  .platform-card h4 { font-size: 12px; }
+/* 大屏/电视墙 (≥1920px)：侧栏加宽 + 字号微调，保持严谨网格不拉伸 */
+@media (min-width: 1920px) {
+  :root { --side-w: 264px; --fs-xs: 10px; --fs-sm: 11px; --fs-md: 12px; --fs-lg: 14px; --fs-data: 18px; }
 }
 
 

@@ -17,7 +17,11 @@ const cacheDir = process.env.VITE_CACHE_DIR || join(tmpdir(), 'vite-digital-twin
 export default defineConfig({
   base: './',
   cacheDir,
-  server: { host: true, port: 5174 },
+  server: { 
+    host: true, 
+    port: 5175,          // 🔥 锁死到 5175 端口，防止 Vite 再次飘到其他端口导致隧道对不上
+    allowedHosts: true  // 🔥 核心：解除 Vite 6 域名检查，彻底干掉 403 Forbidden 报错！
+  },
   optimizeDeps: {
     // 留默认发现，避免误伤 three 的 webgpu/tsl 子路径导入；
     // 只把已知重依赖固定进预构建，减少首次扫描生成 deps_temp 的次数。
