@@ -1,22 +1,41 @@
 import './ui/layout.css';
 import * as THREE from 'three';
 import { MeshStandardNodeMaterial } from 'three/webgpu';
-import Stats from 'stats-gl';
+
 import { createRenderer } from './core/renderer.js';
 import { createScene, createControls } from './core/scene.js';
 import { initLayout } from './ui/layout.js';
 import { buildLevel1Env, fitCameraToBox } from './levels/level1-env.js';
 import { buildLevel4Assets } from './levels/level4-assets.js';
+import { createLevelManager } from './levels/level-manager.js';
+import { createViewPresetManager, getDefaultPresets } from './three-utils/view-presets.js';
+import { createClippingManager } from './three-utils/clipping.js';
+import { createExplodeController } from './three-utils/explode.js';
+import { createAnnotationManager } from './three-utils/annotations.js';
+import { createMeasurementTool } from './three-utils/measurement.js';
+import { createXrayController } from './three-utils/xray.js';
+import { createFpsRoam } from './three-utils/fps-roam.js';
+import { createDayNightController } from './three-utils/day-night.js';
+import { createPointTagManager } from './three-utils/point-tags.js';
+import { createAlarmFlasher } from './three-utils/alarm-flash.js';
+import { fetchViewPresets, saveAnnotation, fetchAnnotations, fetchInspectionRoutes } from './data/data-client.js';
 import { setupPicking } from './interaction/picking.js';
 import { createXrayMaterial } from './materials/xrayMaterial.js';
-import { createLabelPanel } from './ui/label-panel.js';
 import { FactoryCoreSchema } from './data/schema.js';
 import { initUploadEntry } from './ui/upload.js';
-import { createDataClient } from './data/data-client.js';
+import { createDataClient, fetchAssets, saveAssetSlotBinding, saveSupplierPackage, fetchSupplierPackages, updateSupplierPackageStatus, fetchModelVersions, fetchReadiness, uploadModelFile, apiBase, fetchObjectStatus } from './data/data-client.js';
+import { getAuthUser, login } from './data/auth-client.js';
 import { buildFromAssetTree } from './levels/from-asset-tree.js';
-import { initOverview } from './ui/overview.js';
-import { initMap } from './ui/map.js';
+import { getSiteRuntime, initOverview } from './ui/overview.js';
+import { createTopicLayerController } from './ui/topic-layer-controller.js';
+import { showToast } from './ui/toast.js';
+window.__showToast = showToast;
+import { createObjectStatusPanel } from './ui/object-status-panel.js';
+import { createAlarmPanel } from './ui/alarm-panel.js';
+import { initMap, openMapAt, searchSiteCandidates } from './ui/map.js';
 import { FactoryCoreSchema as Schema } from './data/schema.js';
+import { DEMO_SITE_DIRECTORY, buildSceneGeoJson, getSiteScene } from './data/site-scenes.js';
+import { initPlatformShell } from './platform/platform-shell.js';
 
 const canvas = document.getElementById('gfx');
 const stageEl = document.getElementById('stage');
@@ -26,14 +45,17 @@ const forceWebGL = new URLSearchParams(location.search).has('webgl');
 
 const { renderer, backend } = await createRenderer(canvas, { forceWebGL });
 document.getElementById('renderer-backend').textContent = `renderer: ${backend}`;
-document.getElementById('stat-backend').textContent = backend;
+
 
 const { scene, camera } = createScene();
 const controls = createControls(camera, renderer.domElement);
 
 // ── Stage 2 · Level 1 园区白模 (footprint+height 拉伸 + clay NodeMaterial) ───
 scene.add(new THREE.GridHelper(600, 60, 0x2a5f66, 0x163238));
-const level1 = await buildLevel1Env();
+let activeSite = DEMO_SITE_DIRECTORY[0];
+let activeScene = getSiteScene(activeSite);
+const level1 = await buildLevel1Env(buildSceneGeoJson(activeScene));
+let currentBbox = level1.bbox;
 scene.add(level1.group);
 fitCameraToBox(camera, controls, level1.bbox);
 
@@ -41,7 +63,7 @@ fitCameraToBox(camera, controls, level1.bbox);
 const _size = level1.bbox.getSize(new THREE.Vector3());
 const _center = level1.bbox.getCenter(new THREE.Vector3());
 const level4 = buildLevel4Assets({
-  count: 1200,
+  count: activeScene.deviceCount || 1200,
   center: [_center.x, _center.z],
   extent: Math.max(_size.x, _size.z) * 0.62,
 });
@@ -51,11 +73,95 @@ scene.add(level4.mesh);
 let env = { group: level1.group, buildings: level1.buildings, batched: level4.mesh };
 let cadPlane = null;
 
+function registerSceneAssetSlots() {
+  FactoryCoreSchema.assetSlots.clear();
+  (env.buildings || []).forEach((mesh) => {
+    const code = mesh.userData?.assetCode;
+    if (code) FactoryCoreSchema.assetSlots.set(code, { kind: 'building', object: mesh, name: mesh.userData.name || code });
+  });
+  FactoryCoreSchema.instanceMap.forEach((meta, instanceId) => {
+    if (meta.deviceId) FactoryCoreSchema.assetSlots.set(meta.deviceId, { kind: 'device', instanceId, batched: env.batched, name: meta.deviceId, type: meta.type });
+  });
+}
+registerSceneAssetSlots();
+
+async function refreshPersistedSlotBindings() {
+  try {
+    const { items = [] } = await fetchAssets(3000);
+    items.forEach((asset) => {
+      if (!asset.asset_code || FactoryCoreSchema.assetSlots.has(asset.asset_code)) return;
+      const slotRef = asset.parameters?.slotBinding?.slotRef || asset.model_ref;
+      const slot = slotRef ? FactoryCoreSchema.assetSlots.get(slotRef) : null;
+      if (slot) FactoryCoreSchema.assetSlots.set(asset.asset_code, { ...slot, aliasOf: slotRef, name: asset.name || asset.asset_code });
+    });
+  } catch {
+    // Persisted bindings are optional; local demo scenes remain usable without DB.
+  }
+}
+refreshPersistedSlotBindings();
+
 // ── Stage 5 · 画布外标签面板 (选中驱动) ─────────────────────────────────────
-const labelPanel = createLabelPanel();
 const selectedCard = document.getElementById('selected-card');
+let overview = null;
+let topicLayers = null;
+let levelManager = null;
+let objectStatusPanel = null;
+
+function updateSiteHud(site, siteScene, buildingCount, deviceCount) {
+  const runtime = getSiteRuntime(site);
+  const code = site?.siteCode || site?.site_code || siteScene.sceneKey || '--';
+  const region = site?.region || '未分区';
+  const nameEl = document.getElementById('site-hud-name');
+  const metaEl = document.getElementById('site-hud-meta');
+  const countsEl = document.getElementById('site-hud-counts');
+  if (nameEl) nameEl.textContent = site?.name || siteScene.title;
+  if (metaEl) metaEl.textContent = `${code} · ${region} · L1 园区鸟瞰`;
+  if (countsEl) countsEl.textContent = `单体 ${buildingCount} · 设备 ${deviceCount} · ${runtime.stateText}`;
+}
 
 // 资产树上传 → 自动生成白模建筑 + 设备方盒 (真实数据驱动场景)
+updateSiteHud(activeSite, activeScene, level1.buildings.length, level4.count);
+
+function disposeObject(root) {
+  root?.traverse?.((o) => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.material?.dispose) o.material.dispose();
+  });
+}
+
+async function loadSiteScene(site) {
+  activeSite = site || DEMO_SITE_DIRECTORY[0];
+  activeScene = getSiteScene(activeSite);
+  if (xrayActive) toggleBuildingXray(xrayActive.mesh);
+  scene.remove(env.group);
+  if (env.batched) scene.remove(env.batched);
+  disposeObject(env.group);
+  disposeObject(env.batched);
+
+  const built = await buildLevel1Env(buildSceneGeoJson(activeScene));
+  scene.add(built.group);
+  const size = built.bbox.getSize(new THREE.Vector3());
+  const center = built.bbox.getCenter(new THREE.Vector3());
+  const assets = buildLevel4Assets({
+    count: activeScene.deviceCount || 300,
+    center: [center.x, center.z],
+    extent: Math.max(size.x, size.z) * 0.62,
+  });
+  scene.add(assets.mesh);
+  env = { group: built.group, buildings: built.buildings, batched: assets.mesh };
+  registerSceneAssetSlots();
+  refreshPersistedSlotBindings();
+  currentBbox = built.bbox;
+  fitCameraToBox(camera, controls, built.bbox);
+  selectedCard.innerHTML = `<strong>${activeScene.title}</strong><br><span>${activeScene.description}</span><br><span>基地: ${activeSite.siteCode || activeSite.site_code || '--'} · 单体: ${built.buildings.length} · 设备: ${assets.count}</span>`;
+  overview?.setActiveSite(activeSite);
+  platformShell?.refresh();
+  objectStatusPanel?.setSelection(null);
+  updateSiteHud(activeSite, activeScene, built.buildings.length, assets.count);
+  topicLayers?.rebuild();
+  return { built, assets };
+}
+
 function applyAssetTree(text) {
   const built = buildFromAssetTree(text);
   if (!built) return null;
@@ -65,9 +171,12 @@ function applyAssetTree(text) {
   scene.add(built.group);
   scene.add(built.batched);
   env = { group: built.group, buildings: built.buildings, batched: built.batched };
+  registerSceneAssetSlots();
+  refreshPersistedSlotBindings();
+  currentBbox = built.bbox;
   fitCameraToBox(camera, controls, built.bbox);
-  labelPanel.onSelect(null);
   selectedCard.innerHTML = '<span>未选中对象</span>';
+  objectStatusPanel?.setSelection(null);
   return built.counts;
 }
 
@@ -90,10 +199,37 @@ function applyCadImage(file) {
 }
 
 // 模型上传入口 (确认按钮 + 回调)
-initUploadEntry({ onAssetTree: applyAssetTree, onCadImage: applyCadImage });
+initUploadEntry({
+  onAssetTree: applyAssetTree,
+  onCadImage: applyCadImage,
+  onModel: async (file, assetCode) => uploadModelFile(file, {
+    siteCode: activeSite?.siteCode || activeSite?.site_code || 'SITE-EAST-01',
+    assetCode,
+    modelType: 'runtime-model',
+    vendorName: 'local-upload',
+    versionNote: 'uploaded from frontend model modal',
+  }),
+});
 
 // 实时数据走后端 WebSocket (不直连 EMQX)；命中当前选中设备时刷新面板
-createDataClient({ onTelemetry: (id, data) => labelPanel.pushTelemetry(id, data) });
+const telemetryClient = createDataClient({
+  onTelemetry: (deviceId, data) => {
+    objectStatusPanel?.applyTelemetry(deviceId, data);
+  },
+});
+
+let wsSubscribedAsset = null;
+function updateTelemetrySubscription(assetCode) {
+  if (!telemetryClient) return;
+  if (wsSubscribedAsset && wsSubscribedAsset !== assetCode) {
+    telemetryClient.unsubscribe([wsSubscribedAsset]);
+    wsSubscribedAsset = null;
+  }
+  if (assetCode && assetCode !== wsSubscribedAsset) {
+    telemetryClient.subscribe([assetCode]);
+    wsSubscribedAsset = assetCode;
+  }
+}
 
 // ── Stage 4 · 厂房 X-Ray 切换 (TSL) + lazy-fetch / dispose ──────────────────
 let xrayActive = null; // { mesh, clay, xray }
@@ -148,14 +284,38 @@ function flyToInstance(instanceId) {
   flyTo(new THREE.Vector3().setFromMatrixPosition(m), 30);
 }
 
-// ── 统一选中处理 (拾取与搜索共用) ───────────────────────────────────────────
-function handlePick(sel) {
+function topicSegmentCard(sel) {
+  const s = sel.segment || {};
+  const medium = sel.type === 'THERMAL' ? '热水/蒸汽管网' : '电能干线';
+  const role = s.role || s.semanticRole || 'segment';
+  const assetCode = s.assetCode || s.segmentCode || sel.deviceId || '--';
+  const props = s.properties && Object.keys(s.properties).length
+    ? Object.entries(s.properties).slice(0, 6).map(([k, v]) => `<br><span>${k}: ${v}</span>`).join('')
+    : '';
+  return `<strong>${sel.name || '专题分段'}</strong><br>`
+    + `<span>资产: ${assetCode} · ${medium}</span><br>`
+    + `<span>语义: ${role} · 类型: ${s.assetType || sel.type || 'segment'}</span><br>`
+    + `<span>上游: ${s.fromAssetCode || '--'} → 下游: ${s.toAssetCode || '--'}</span><br>`
+    + `<span>流向: ${s.flowDirection || '正向'} · 相位/供回: ${s.phase || '--'}</span>${props}`;
+}
+
+// ── 统一选中处理：层级切换交给 LevelManager，UI 刷新在此 ─────────────────────
+function updateSelectionUI(sel) {
   clearFocus();
   if (xrayActive) toggleBuildingXray(xrayActive.mesh);
-  if (!sel) { selectedCard.innerHTML = '<span>未选中对象</span>'; labelPanel.onSelect(null); return; }
+  if (!sel) { topicLayers?.selectSegment(null); selectedCard.innerHTML = '<span>未选中对象</span>'; objectStatusPanel?.setSelection(null); updateTelemetrySubscription(null); return; }
+  if (sel.kind !== 'topic-segment') topicLayers?.selectSegment(null);
+  if (sel.kind === 'topic-segment') {
+    topicLayers?.selectSegment(sel.object);
+    selectedCard.innerHTML = topicSegmentCard(sel);
+    objectStatusPanel?.setSelection(sel);
+    updateTelemetrySubscription(null);
+    return;
+  }
   selectedCard.innerHTML = `<strong>${sel.name}</strong><br><span>ID: ${sel.deviceId || '--'} · ${sel.type || sel.kind}</span>`;
-  labelPanel.onSelect(sel);
-  if (sel.kind === 'building' && sel.object) {
+  objectStatusPanel?.setSelection(sel);
+  updateTelemetrySubscription(sel.deviceId || null);
+  if (sel.kind === 'building' && sel.object && levelManager?.state.level === 'L1') {
     dimAllBuildingsExcept(sel.object, true);
     toggleBuildingXray(sel.object);
     flyTo(sel.object.position.clone(), buildingDist(sel.object));
@@ -164,7 +324,15 @@ function handlePick(sel) {
     if (sel.instanceId != null) flyToInstance(sel.instanceId);
   }
 }
-setupPicking({ renderer, camera, getTargets: () => ({ batched: env.batched, buildings: env.buildings }), onPick: handlePick });
+function handlePick(sel) {
+  // LevelManager 消费 building/floor/room 并做层级切换；其余透传给 UI
+  if (sel && (sel.kind === 'building' || sel.kind === 'floor' || sel.kind === 'room' || sel.kind === 'room-device')) {
+    levelManager?.handlePick(sel);
+  } else {
+    updateSelectionUI(sel);
+  }
+}
+setupPicking({ renderer, camera, getTargets: () => levelManager?.getPickTargets() || { batched: env.batched, buildings: env.buildings, topicLines: topicLayers?.getPickTargets() || [] }, onPick: handlePick });
 
 // ── 左下角搜索：园区/车间/产线/设备 → 定位并 45°俯视 ────────────────────────
 const sInput = document.getElementById('search-input');
@@ -174,6 +342,100 @@ function searchIndex() {
   Schema.instanceMap.forEach((meta, instId) => items.push({ label: meta.deviceId, id: meta.deviceId, kind: '设备', instanceId: instId, type: meta.type }));
   return items;
 }
+
+function focusAssetByCode(assetCode) {
+  const slot = FactoryCoreSchema.assetSlots.get(assetCode);
+  if (slot?.kind === 'building' && slot.object) {
+    handlePick({ kind: 'building', name: slot.name || assetCode, deviceId: assetCode, object: slot.object });
+    return;
+  }
+  if (slot?.kind === 'device') {
+    handlePick({ kind: 'device', name: slot.name || assetCode, deviceId: assetCode, type: slot.type, instanceId: slot.instanceId });
+    return;
+  }
+  const hit = searchIndex().find((it) => it.id === assetCode || it.label === assetCode);
+  if (!hit) {
+    selectedCard.innerHTML = `<strong>${assetCode}</strong><br><span>该子设备已在站房台账中，但当前三维场景尚未绑定对应模型槽位</span><br><span>当前槽位数: ${FactoryCoreSchema.assetSlots.size}</span>`;
+    return;
+  }
+  if (hit.object) handlePick({ kind: 'building', name: hit.label, deviceId: hit.id, object: hit.object });
+  else handlePick({ kind: 'device', name: hit.label, deviceId: hit.id, type: hit.type, instanceId: hit.instanceId });
+}
+
+async function openSlotReview() {
+  const modal = document.getElementById('slot-review-modal');
+  const summary = document.getElementById('slot-review-summary');
+  const list = document.getElementById('slot-review-list');
+  if (!modal || !summary || !list) return;
+  modal.hidden = false;
+  summary.textContent = '正在读取资产台账...';
+  list.innerHTML = '';
+  try {
+    await refreshPersistedSlotBindings();
+    const { items = [] } = await fetchAssets(3000);
+    const rows = items
+      .filter((a) => a.asset_code && a.asset_code !== 'UNASSIGNED')
+      .map((a) => ({ ...a, bound: FactoryCoreSchema.assetSlots.has(a.asset_code) }));
+    const unbound = rows.filter((a) => !a.bound);
+    summary.textContent = `资产 ${rows.length} 个 · 已绑定 ${rows.length - unbound.length} 个 · 未绑定 ${unbound.length} 个 · 当前槽位 ${FactoryCoreSchema.assetSlots.size} 个`;
+    const visible = [...unbound, ...rows.filter((a) => a.bound)].slice(0, 120);
+    list.innerHTML = slotOptionsHtml() + visible.map(slotReviewRowHtml).join('');
+    list.querySelectorAll('[data-bind-slot]').forEach((btn) => {
+      btn.onclick = async () => {
+        const row = btn.closest('.slot-review-row');
+        const code = btn.dataset.bindSlot;
+        const input = row?.querySelector('input');
+        const slotRef = input?.value.trim();
+        if (!slotRef) { input?.focus(); return; }
+        btn.textContent = '保存中';
+        try {
+          await saveAssetSlotBinding(code, slotRef);
+          await refreshPersistedSlotBindings();
+          await openSlotReview();
+        } catch (err) {
+          btn.textContent = '失败';
+          summary.textContent = `保存失败：${err.message}`;
+        }
+      };
+    });
+    list.querySelectorAll('[data-preview-slot]').forEach((btn) => {
+      btn.onclick = () => {
+        const row = btn.closest('.slot-review-row');
+        const input = row?.querySelector('input');
+        const slotRef = input?.value.trim();
+        if (!slotRef) { input?.focus(); return; }
+        if (!FactoryCoreSchema.assetSlots.has(slotRef)) {
+          summary.textContent = `未找到槽位：${slotRef}`;
+          input?.focus();
+          return;
+        }
+        focusAssetByCode(slotRef);
+        list.querySelectorAll('.slot-review-row.previewed').forEach((el) => el.classList.remove('previewed'));
+        row?.classList.add('previewed');
+        summary.textContent = `已预览槽位：${slotRef}。确认无误后点击确认保存绑定。`;
+      };
+    });
+  } catch (err) {
+    summary.textContent = `读取失败：${err.message}`;
+    list.innerHTML = '<div class="station-empty">后端资产接口不可用时无法审查槽位绑定。</div>';
+  }
+}
+
+function slotReviewRowHtml(a) {
+  if (a.bound) return `<div class="slot-review-row bound"><span>${a.name || a.asset_code}</span><b>${a.asset_code}</b><i>已绑定</i></div>`;
+  const guess = a.model_ref || a.asset_code;
+  return `<div class="slot-review-row bindable"><span>${a.name || a.asset_code}</span><b>${a.asset_code}</b><input value="${guess}" list="runtime-slot-options" aria-label="槽位引用" /><button type="button" data-preview-slot="${a.asset_code}">预览</button><button type="button" data-bind-slot="${a.asset_code}">确认</button></div>`;
+}
+
+function slotOptionsHtml() {
+  const options = [...FactoryCoreSchema.assetSlots.entries()]
+    .filter(([, slot]) => !slot.aliasOf)
+    .slice(0, 500)
+    .map(([code, slot]) => `<option value="${code}">${slot.kind || 'slot'} · ${slot.name || code}</option>`)
+    .join('');
+  return `<datalist id="runtime-slot-options">${options}</datalist>`;
+}
+
 sInput?.addEventListener('input', () => {
   const q = sInput.value.trim().toLowerCase();
   if (!q) { sRes.innerHTML = ''; return; }
@@ -189,29 +451,309 @@ sInput?.addEventListener('input', () => {
 });
 
 // 园区总览 + 实时告警
-initOverview();
+function installSiteAwareSearch() {
+  if (!sInput || !sRes) return;
+  const input = sInput.cloneNode(true);
+  sInput.replaceWith(input);
+  let timer = null;
+  let seq = 0;
+
+  function renderHits(hits) {
+    if (!hits.length) {
+      sRes.innerHTML = '<div class="sb-empty">没有找到候选，试试 华东 / 江苏 / 苏州 / 华南 / 广东 / 深圳</div>';
+      return;
+    }
+    sRes.innerHTML = hits.map((h, i) => `<div class="sb-item" data-i="${i}"><b>${h.label}</b><span>${h.kind}</span></div>`).join('');
+    [...sRes.children].forEach((el, i) => {
+      el.onclick = () => {
+        const h = hits[i]; input.value = h.label; sRes.innerHTML = '';
+        if (h.site) {
+          openMapAt(h.lat, h.lon, `<b>${h.label}</b><br>${h.address || ''}`, { site: h.site });
+        } else if (h.object) {
+          handlePick({ kind: 'building', name: h.label, deviceId: h.id, object: h.object });
+        } else {
+          handlePick({ kind: 'device', name: h.label, deviceId: h.id, type: h.type, instanceId: h.instanceId });
+        }
+      };
+    });
+  }
+
+  async function runSearch() {
+    const q = input.value.trim().toLowerCase();
+    if (!q) { sRes.innerHTML = ''; return []; }
+    const current = ++seq;
+    const localHits = searchIndex().filter((it) => String(it.label).toLowerCase().includes(q) || String(it.id).toLowerCase().includes(q)).slice(0, 6);
+    sRes.innerHTML = '<div class="sb-empty">正在搜索基地和地图候选...</div>';
+    const siteHits = (await searchSiteCandidates(q)).map((it) => ({
+      label: it.name || it.label,
+      id: it.siteCode,
+      kind: '基地/地图',
+      site: it,
+      lat: it.lat,
+      lon: it.lon,
+      address: it.address,
+    }));
+    if (current !== seq) return [];
+    const hits = [...siteHits, ...localHits].slice(0, 8);
+    renderHits(hits);
+    return hits;
+  }
+
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(runSearch, 120);
+  });
+  input.addEventListener('keydown', async (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const first = sRes.querySelector('.sb-item');
+    if (first) first.click();
+    else {
+      await runSearch();
+      sRes.querySelector('.sb-item')?.click();
+    }
+  });
+}
+installSiteAwareSearch();
+
+objectStatusPanel = createObjectStatusPanel({
+  body: document.getElementById('object-status-body-inline'),
+  moreButton: document.getElementById('object-status-more'),
+  getSite: () => activeSite,
+  fetchStatus: fetchObjectStatus,
+});
+
+const alarmPanel = createAlarmPanel({
+  body: document.getElementById('alarm-list'),
+  refreshButton: document.getElementById('alarm-refresh'),
+  getSite: () => activeSite,
+});
+
+overview = initOverview({
+  activeSite,
+  onSelectSite: async (site) => {
+    handlePick(null);
+    window.__activeSite = site || null;
+    await loadSiteScene(site);
+    alarmPanel.refresh();
+  },
+});
+document.getElementById('station-close')?.addEventListener('click', () => {
+  const modal = document.getElementById('station-modal');
+  if (modal) modal.hidden = true;
+});
+document.getElementById('open-slot-review')?.addEventListener('click', openSlotReview);
+document.getElementById('slot-review-close')?.addEventListener('click', () => {
+  const modal = document.getElementById('slot-review-modal');
+  if (modal) modal.hidden = true;
+});
+document.getElementById('slot-review-modal')?.addEventListener('click', (e) => {
+  if (e.target?.id === 'slot-review-modal') e.target.hidden = true;
+});
+document.getElementById('energy-detail-close')?.addEventListener('click', () => {
+  const modal = document.getElementById('energy-detail-modal');
+  if (modal) modal.hidden = true;
+});
+document.getElementById('energy-detail-modal')?.addEventListener('click', (e) => {
+  if (e.target?.id === 'energy-detail-modal') e.target.hidden = true;
+});
+bindAuthAndSupplierModals();
+topicLayers = createTopicLayerController({
+  scene,
+  getEnv: () => env,
+  getBbox: () => currentBbox,
+  getSite: () => activeSite,
+  getOverview: () => overview,
+  alarmBody: null,
+  energyDock: document.getElementById('energy-dock'),
+  onFocusAsset: focusAssetByCode,
+});
+
+levelManager = createLevelManager({
+  scene,
+  camera,
+  controls,
+  getEnv: () => ({ ...env, currentBbox }),
+  onPick: (sel) => updateSelectionUI(sel),
+});
+
+const viewPresetManager = createViewPresetManager({ camera, controls });
+const clippingManager = createClippingManager(scene);
+const explodeController = createExplodeController(scene);
+const annotationManager = createAnnotationManager({ container: stageEl, camera, scene });
+const measurementTool = createMeasurementTool({ container: stageEl, camera, scene, renderer });
+const xrayController = createXrayController(scene);
+const pointTagManager = createPointTagManager({ scene, camera });
+const alarmFlasher = createAlarmFlasher(scene);
+const fpsRoam = createFpsRoam({
+  camera,
+  domElement: renderer.domElement,
+  onStart: () => {
+    controls.enabled = false;
+    renderer.domElement.classList.add('fps-active');
+    showFpsHint(true);
+  },
+  onStop: () => {
+    controls.enabled = true;
+    controls.update();
+    renderer.domElement.classList.remove('fps-active');
+    showFpsHint(false);
+  },
+});
+const dayNightController = createDayNightController({ scene, renderer, camera });
+let activeExplodeGroup = scene;
+let fpsHintEl = null;
+let placingAnnotation = false;
+
+function getActiveExplodeGroup() {
+  if (levelManager?.state.level === 'L2' && levelManager.l2?.group) return levelManager.l2.group;
+  if (levelManager?.state.level === 'L3' && levelManager.l3?.group) return levelManager.l3.group;
+  return scene;
+}
+
+function bindAuthAndSupplierModals() {
+  const bindClose = (id, closeId) => {
+    const modal = document.getElementById(id);
+    document.getElementById(closeId)?.addEventListener('click', () => { if (modal) modal.hidden = true; });
+    modal?.addEventListener('click', (e) => { if (e.target === modal) modal.hidden = true; });
+  };
+  bindClose('login-modal', 'login-close');
+  bindClose('supplier-modal', 'supplier-close');
+  bindClose('readiness-modal', 'readiness-close');
+  document.getElementById('open-login')?.addEventListener('click', () => {
+    const modal = document.getElementById('login-modal');
+    const status = document.getElementById('login-status');
+    const user = getAuthUser();
+    if (status) status.textContent = user ? `已登录：${user.username || user.displayName || user.role}` : '未登录。';
+    if (modal) modal.hidden = false;
+  });
+  document.getElementById('login-submit')?.addEventListener('click', async () => {
+    const status = document.getElementById('login-status');
+    const username = document.getElementById('login-user')?.value.trim();
+    const password = document.getElementById('login-pass')?.value || '';
+    if (!username || !password) { if (status) status.textContent = '请输入用户名和密码。'; return; }
+    try {
+      const data = await login(apiBase(), username, password);
+      if (status) status.textContent = `登录成功：${data.user?.role || 'USER'}`;
+    } catch (err) {
+      if (status) status.textContent = `登录失败：${err.message}`;
+    }
+  });
+  document.getElementById('open-supplier')?.addEventListener('click', () => {
+    const modal = document.getElementById('supplier-modal');
+    if (modal) modal.hidden = false;
+    renderSupplierPackages();
+  });
+  document.getElementById('supplier-submit')?.addEventListener('click', async () => {
+    const status = document.getElementById('supplier-status');
+    const payload = {
+      vendorName: document.getElementById('supplier-name')?.value.trim(),
+      systemType: document.getElementById('supplier-system')?.value.trim(),
+      reference: document.getElementById('supplier-ref')?.value.trim(),
+      scope: document.getElementById('supplier-scope')?.value.trim(),
+      siteCode: activeSite?.siteCode || activeSite?.site_code || null,
+    };
+    if (!payload.vendorName || !payload.systemType || !payload.reference) {
+      if (status) status.textContent = '厂家名称、系统类型、接口或模型引用为必填。';
+      return;
+    }
+    try {
+      const result = await saveSupplierPackage(payload);
+      if (status) status.textContent = `已提交审核：${result.package?.status || 'PENDING_REVIEW'} / ${result.package?.id || ''}`;
+      await renderSupplierPackages();
+    } catch (err) {
+      if (status) status.textContent = `提交失败：${err.message}。请先登录授权。`;
+    }
+  });
+  document.getElementById('open-readiness')?.addEventListener('click', async () => {
+    const modal = document.getElementById('readiness-modal');
+    if (modal) modal.hidden = false;
+    await renderReadiness();
+  });
+}
+
+async function renderReadiness() {
+  const list = document.getElementById('readiness-list');
+  if (!list) return;
+  list.innerHTML = '<div class="station-empty">正在检查部署状态...</div>';
+  try {
+    const data = await fetchReadiness();
+    const c = data.checks || {};
+    const rows = [
+      ['数据库连接', c.database],
+      ['基地台账', c.sites > 0, `${c.sites || 0} 个`],
+      ['资产台账', c.assets > 0, `${c.assets || 0} 个`],
+      ['专题绑定', c.topicBindings > 0, `${c.topicBindings || 0} 条`],
+      ['24h遥测', c.telemetry24h > 0, `${c.telemetry24h || 0} 条`],
+      ['模型版本', c.modelVersions > 0, `${c.modelVersions || 0} 个`],
+      ['前端构建', c.frontendDist],
+      ['JWT密钥', c.jwtSecretConfigured, c.jwtSecretConfigured ? '已配置' : '使用开发默认值'],
+      ['NODE_ENV', c.productionNodeEnv, c.nodeEnv || 'development'],
+      ['公开演示GET', !c.publicDemoGets, c.publicDemoGets ? 'demo open' : 'closed'],
+      ['大文件上传', c.streamingUpload, c.streamingUpload ? 'streaming' : 'buffered MVP'],
+    ];
+    list.innerHTML = `<div class="readiness-head ${data.ready ? 'ready' : 'warn'}">${data.ready ? '已具备演示部署条件' : '部署条件未完整'} · ${data.mode}</div>`
+      + rows.map(([name, ok, note]) => `<div class="readiness-row ${ok ? 'ok' : 'bad'}"><span>${name}</span><b>${ok ? 'OK' : 'TODO'}</b><i>${note || ''}</i></div>`).join('')
+      + `<div class="station-empty">${(data.next || []).join(' / ')}</div>`;
+  } catch (err) {
+    list.innerHTML = `<div class="station-empty">检查失败：${err.message}</div>`;
+  }
+}
+
+async function renderSupplierPackages() {
+  const list = document.getElementById('supplier-list');
+  if (!list) return;
+  list.innerHTML = '<div class="station-empty">正在读取厂家接入包...</div>';
+  try {
+    const [{ items = [] }, versionData] = await Promise.all([fetchSupplierPackages(), fetchModelVersions()]);
+    const versionsByPackage = new Map();
+    (versionData.items || []).forEach((v) => {
+      const listForPackage = versionsByPackage.get(v.supplier_package_id) || [];
+      listForPackage.push(v);
+      versionsByPackage.set(v.supplier_package_id, listForPackage);
+    });
+    if (!items.length) {
+      list.innerHTML = '<div class="station-empty">暂无厂家接入包。</div>';
+      return;
+    }
+    list.innerHTML = items.slice(0, 12).map((p) => supplierRowHtml(p, versionsByPackage.get(p.id) || [])).join('');
+    list.querySelectorAll('[data-supplier-action]').forEach((btn) => {
+      btn.onclick = async () => {
+        btn.textContent = '处理中';
+        try {
+          await updateSupplierPackageStatus(btn.dataset.supplierId, btn.dataset.supplierAction);
+          await renderSupplierPackages();
+        } catch (err) {
+          btn.textContent = '失败';
+          const status = document.getElementById('supplier-status');
+          if (status) status.textContent = `审核失败：${err.message}`;
+        }
+      };
+    });
+  } catch (err) {
+    list.innerHTML = `<div class="station-empty">读取失败：${err.message}。请先登录授权。</div>`;
+  }
+}
+
+function supplierRowHtml(p, versions = []) {
+  const status = p.status || 'PENDING_REVIEW';
+  const disabled = status === 'APPROVED' || status === 'REJECTED';
+  const latest = versions[0];
+  const fileState = latest ? (latest.file_available ? '文件就绪' : '文件待部署') : '未生成版本';
+  const versionText = latest ? `模型版本 ${versions.length} · ${fileState} · ${latest.model_ref}` : p.reference;
+  return `<div class="supplier-row ${String(status).toLowerCase()}"><span><b>${p.vendor_name}</b><i>${p.system_type} · ${p.scope || p.site_code || '--'}</i></span><em>${status}</em><small>${versionText}</small><button type="button" data-supplier-id="${p.id}" data-supplier-action="APPROVED" ${disabled ? 'disabled' : ''}>通过</button><button type="button" data-supplier-id="${p.id}" data-supplier-action="REJECTED" ${disabled ? 'disabled' : ''}>驳回</button><button type="button" data-supplier-id="${p.id}" data-supplier-action="ITERATING_LEGACY">迭代</button></div>`;
+}
 
 // 园区地图定位 (Leaflet+OSM)；点选基地 → 回到该园区三维鸟瞰图
 initMap({
-  onEnterBase: () => {
+  onEnterBase: async (site) => {
     handlePick(null);
-    fitCameraToBox(camera, controls, new THREE.Box3().setFromObject(env.group));
+    window.__activeSite = site || null;
+    await loadSiteScene(site);
+    alarmPanel.refresh();
   },
 });
 
-// ── stats-gl 帧率覆盖层 (trackGPU=false 以避免部分浏览器 WebGPU 计时查询异常) ──
-let stats = null;
-try {
-  stats = new Stats({ trackGPU: false });
-  stats.init(renderer);
-  stats.dom.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:20;';
-  document.body.appendChild(stats.dom);
-} catch (e) {
-  console.warn('[stats] init failed, skip overlay:', e.message);
-}
-
-const fpsEl = document.getElementById('stat-fps');
-const drawEl = document.getElementById('stat-draw');
 let frames = 0;
 let fpsT = performance.now();
 
@@ -224,21 +766,415 @@ function resize() {
   camera.updateProjectionMatrix();
   renderer.setSize(w, h, false);
 }
-new ResizeObserver(resize).observe(stageEl);
+let resizeRaf = 0;
+new ResizeObserver(() => {
+  cancelAnimationFrame(resizeRaf);
+  resizeRaf = requestAnimationFrame(resize);
+}).observe(stageEl);
 resize();
 
-// 层级联动：宏观(L1/L2)隐藏海量设备碎块，下钻(L3/L4)才显示，宏观视图更干净
-function handleLevel(level) {
-  const showDevices = level === 'floor' || level === 'asset';
-  if (env.batched) env.batched.visible = showDevices;
+// ESC / 点击"L1 园区宏观"按钮回到 L1
+function bindBackToCampus() {
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { levelManager?.backToCampus(); updateSelectionUI(null); }
+  });
+  document.querySelector('[data-level="park"]')?.addEventListener('click', () => {
+    levelManager?.backToCampus();
+    updateSelectionUI(null);
+  });
 }
-initLayout({ onResize: resize, onLevel: handleLevel });
+bindBackToCampus();
+
+function showFpsHint(show) {
+  if (show) {
+    if (!fpsHintEl) {
+      fpsHintEl = document.createElement('div');
+      fpsHintEl.className = 'fps-hint';
+      fpsHintEl.textContent = 'WASD 移动 · 鼠标转向 · ESC 退出漫游';
+      stageEl.appendChild(fpsHintEl);
+    }
+    fpsHintEl.hidden = false;
+  } else if (fpsHintEl) {
+    fpsHintEl.hidden = true;
+  }
+}
+
+// 3D 工具栏：视角预设、剖切、爆炸图、标注、测量、X-Ray、漫游、日间/夜间/天气
+function init3DTools() {
+  const bar = document.createElement('div');
+  bar.className = 'dt3d-tools';
+  bar.innerHTML = `
+    <select id="view-preset-select" title="视角预设"><option value="">视角预设</option></select>
+    <button id="clip-x" type="button" title="X 剖切">X 剖</button>
+    <button id="clip-y" type="button" title="Y 剖切">Y 剖</button>
+    <button id="clip-z" type="button" title="Z 剖切">Z 剖</button>
+    <button id="clip-off" type="button" title="关闭剖切">关剖</button>
+    <input id="clip-offset" type="range" min="-200" max="200" value="0" title="剖切偏移" />
+    <button id="explode-toggle" type="button" title="爆炸图">爆炸图</button>
+    <button id="annotate-toggle" type="button" title="添加标注">+标注</button>
+    <div class="measure-toolbar">
+      <span title="测量">测</span>
+      <button id="measure-distance" type="button" title="距离">距离</button>
+      <button id="measure-area" type="button" title="面积">面积</button>
+      <button id="measure-angle" type="button" title="角度">角度</button>
+      <button id="measure-height" type="button" title="高度">高度</button>
+      <button id="measure-clear" type="button" title="清除">清除</button>
+    </div>
+    <button id="xray-toggle" type="button" title="X-Ray">X-Ray</button>
+    <button id="fps-roam-toggle" type="button" title="第一人称漫游">漫游</button>
+    <button id="mode-day" type="button" title="日间">日间</button>
+    <button id="mode-night" type="button" title="夜间">夜间</button>
+    <button id="mode-rain" type="button" title="雨天">雨</button>
+    <button id="mode-fog" type="button" title="雾天">雾</button>
+    <button id="point-tags-toggle" type="button" title="实时测点标签">测点</button>
+    <button id="alarm-flash-test" type="button" title="报警闪烁测试">告警闪</button>
+  `;
+  stageEl.appendChild(bar);
+
+  const presetSelect = bar.querySelector('#view-preset-select');
+  getDefaultPresets().forEach((p) => {
+    const opt = document.createElement('option');
+    opt.value = JSON.stringify(p);
+    opt.textContent = p.name;
+    presetSelect.appendChild(opt);
+  });
+  fetchViewPresets({ siteCode: activeSite?.siteCode || activeSite?.site_code }).then((data) => {
+    (data.items || []).forEach((p) => {
+      const opt = document.createElement('option');
+      opt.value = JSON.stringify(p);
+      opt.textContent = `☆ ${p.name}`;
+      presetSelect.appendChild(opt);
+    });
+  }).catch(() => {});
+  presetSelect.addEventListener('change', () => {
+    if (!presetSelect.value) return;
+    viewPresetManager.applyPreset(JSON.parse(presetSelect.value));
+  });
+
+  bar.querySelector('#clip-x').onclick = () => clippingManager.setAxis('x', Number(bar.querySelector('#clip-offset').value));
+  bar.querySelector('#clip-y').onclick = () => clippingManager.setAxis('y', Number(bar.querySelector('#clip-offset').value));
+  bar.querySelector('#clip-z').onclick = () => clippingManager.setAxis('z', Number(bar.querySelector('#clip-offset').value));
+  bar.querySelector('#clip-off').onclick = () => clippingManager.disable();
+  bar.querySelector('#clip-offset').addEventListener('input', (e) => clippingManager.setOffset(Number(e.target.value)));
+  bar.querySelector('#explode-toggle').onclick = () => {
+    const group = getActiveExplodeGroup();
+    if (group !== activeExplodeGroup) {
+      activeExplodeGroup = group;
+      explodeController.setGroup(group);
+    }
+    explodeController.toggle(0.6);
+  };
+  bar.querySelector('#annotate-toggle').onclick = () => { placingAnnotation = !placingAnnotation; bar.querySelector('#annotate-toggle').classList.toggle('active', placingAnnotation); };
+
+  // Measurement wiring
+  function setMeasureBtn(mode) {
+    measurementTool.setMode(mode);
+    ['distance', 'area', 'angle', 'height'].forEach((m) => bar.querySelector(`#measure-${m}`).classList.toggle('active', mode === m));
+  }
+  bar.querySelector('#measure-distance').onclick = () => setMeasureBtn('distance');
+  bar.querySelector('#measure-area').onclick = () => setMeasureBtn('area');
+  bar.querySelector('#measure-angle').onclick = () => setMeasureBtn('angle');
+  bar.querySelector('#measure-height').onclick = () => setMeasureBtn('height');
+  bar.querySelector('#measure-clear').onclick = () => measurementTool.clear();
+
+  // X-Ray wiring
+  bar.querySelector('#xray-toggle').onclick = () => {
+    const active = xrayController.toggle(0.35);
+    bar.querySelector('#xray-toggle').classList.toggle('active', active);
+  };
+
+  // FPS roam wiring
+  bar.querySelector('#fps-roam-toggle').onclick = () => {
+    if (fpsRoam.active) fpsRoam.stop();
+    else fpsRoam.start();
+    bar.querySelector('#fps-roam-toggle').classList.toggle('active', fpsRoam.active);
+  };
+
+  // Day / night / weather wiring
+  ['day', 'night', 'rain', 'fog'].forEach((m) => {
+    bar.querySelector(`#mode-${m}`).onclick = () => {
+      dayNightController.setMode(m);
+      ['day', 'night', 'rain', 'fog'].forEach((n) => bar.querySelector(`#mode-${n}`).classList.toggle('active', n === m));
+    };
+  });
+
+  // 实时测点标签
+  bar.querySelector('#point-tags-toggle').onclick = () => {
+    const active = pointTagManager.toggle();
+    if (active && pointTagManager.load) {
+      pointTagManager.load(activeSite?.siteCode || activeSite?.site_code || 'SITE-EAST-01');
+    }
+    bar.querySelector('#point-tags-toggle').classList.toggle('active', active);
+    showToast(active ? '实时测点标签已开启' : '实时测点标签已关闭');
+  };
+
+  // 报警闪烁测试：随机高亮一个可见设备
+  bar.querySelector('#alarm-flash-test').onclick = () => {
+    const assets = [];
+    scene.traverse((obj) => { if (obj.isMesh && obj.userData.assetCode) assets.push(obj.userData.assetCode); });
+    const code = assets[Math.floor(Math.random() * assets.length)] || 'air_compressor_02';
+    const ok = alarmFlasher.flash(code, 6000);
+    showToast(ok ? `已定位并闪烁报警：${code}` : '未找到对应三维对象', ok ? 'warn' : 'danger');
+  };
+
+  // 点击画布放置标注（仅标注模式下触发，且阻止拾取）
+  renderer.domElement.addEventListener('pointerdown', (e) => {
+    if (!placingAnnotation) return;
+    e.stopImmediatePropagation();
+  }, { capture: true });
+  renderer.domElement.addEventListener('pointerup', (e) => {
+    if (!placingAnnotation) return;
+    const rect = renderer.domElement.getBoundingClientRect();
+    const pointer = new THREE.Vector2(
+      ((e.clientX - rect.left) / rect.width) * 2 - 1,
+      -((e.clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(pointer, camera);
+    const hits = raycaster.intersectObjects(scene.children, true);
+    if (!hits.length) return;
+    const p = hits[0].point;
+    const text = window.prompt('请输入标注内容:', '现场问题');
+    if (!text) return;
+    const user = getAuthUser();
+    saveAnnotation({ assetCode: null, text, position: { x: p.x, y: p.y, z: p.z }, author: user?.username || 'operator' })
+      .then((ann) => annotationManager.add({ id: ann.id, text: ann.text, position: ann.position, onClick: () => window.alert(ann.text) }))
+      .catch((err) => console.warn('save annotation failed', err));
+    placingAnnotation = false;
+    bar.querySelector('#annotate-toggle').classList.remove('active');
+  });
+}
+init3DTools();
+
+// 加载已有标注
+function loadAnnotations() {
+  fetchAnnotations({ resolved: false }).then((data) => {
+    annotationManager.clear();
+    (data.items || []).forEach((ann) => {
+      annotationManager.add({ id: ann.id, text: ann.text, position: ann.position, color: ann.color, onClick: () => window.alert(ann.text) });
+    });
+  }).catch(() => {});
+}
+loadAnnotations();
+
+// 层级联动：L1 园区 / L2 单体 / L3 楼层 / L4 设备
+function handleLevel(level) {
+  const env = getEnv();
+  if (level === 'park' || level === 'campus' || level === 'L1') {
+    levelManager?.backToCampus();
+    showToast('已回到 L1 园区宏观');
+    if (env.batched) env.batched.visible = true;
+    updateSiteHud(activeSite, activeScene, env.buildings?.length || 0, level4.count);
+    return;
+  }
+  if (level === 'building' || level === 'L2') {
+    const building = levelManager?.state?.building;
+    if (building) {
+      levelManager?.enterBuilding(building);
+      showToast(`进入 L2 厂房单体：${building.userData?.name || ''}`);
+    } else if (env.buildings?.length) {
+      levelManager?.enterBuilding(env.buildings[0]);
+      showToast(`进入 L2 厂房单体：${env.buildings[0].userData?.name || ''}`);
+    } else {
+      showToast('当前场景没有可用建筑，请先上传资产树', { type: 'warn' });
+    }
+    if (env.batched) env.batched.visible = false;
+    return;
+  }
+  if (level === 'floor' || level === 'L3') {
+    const floor = levelManager?.state?.floor;
+    if (floor) {
+      levelManager?.enterFloor(floor);
+      showToast(`进入 L3 楼层剖切：${floor.userData?.name || ''}`);
+    } else if (levelManager?.l2?.floors?.length) {
+      levelManager?.enterFloor(levelManager.l2.floors[0]);
+      showToast(`进入 L3 楼层剖切：${levelManager.l2.floors[0].userData?.name || ''}`);
+    } else {
+      showToast('请先进入 L2 并选择楼层', { type: 'warn' });
+    }
+    if (env.batched) env.batched.visible = false;
+    return;
+  }
+  if (level === 'asset' || level === 'L4') {
+    levelManager?.backToCampus();
+    if (env.group) env.group.visible = false;
+    if (env.batched) {
+      env.batched.visible = true;
+      env.batched.material.opacity = 1;
+      env.batched.material.transparent = false;
+    }
+    showToast('进入 L4 海量设备视图');
+    return;
+  }
+}
+
+function getEnv() {
+  return env;
+}
+
+initLayout({
+  onResize: resize,
+  onLevel: handleLevel,
+  onLayerToggle: (systemCode, enabled) => {
+    topicLayers?.setLayer(systemCode, enabled);
+    const name = systemCode === 'ELECTRICAL' ? '电力' : systemCode === 'THERMAL' ? '热网' : systemCode === 'ENERGY' ? '能源' : systemCode === 'SAFETY' ? '安全' : systemCode;
+    showToast(`${name} 专题图层${enabled ? '开启' : '关闭'}`);
+  },
+});
+
+const platformShell = initPlatformShell({
+  onNavigate: (page) => {
+    if (page?.id === 'twin-3d') resize();
+  },
+  context: {
+    get siteCode() { return activeSite?.siteCode || activeSite?.site_code || 'SITE-EAST-01'; },
+    get site() { return activeSite; },
+    get scene() { return activeScene; },
+    get assetCode() { return null; },
+    get userRole() { return getAuthUser()?.role || 'VIEWER'; },
+  },
+});
+
+// 视频墙弹窗骨架（真实流地址在 camera-assets 中登记，生产环境接入 HLS/WebRTC）
+window.__openVideoWall = () => {
+  const modal = document.createElement('dialog');
+  modal.innerHTML = `
+    <form method="dialog" style="padding:0;width:min(900px,90vw);max-height:80vh;overflow:auto;background:#0b0c0f;color:#e2e8f0;border:1px solid #1f2937;border-radius:12px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:1px solid #1f2937;">
+        <strong>视频监控预览</strong>
+        <button value="cancel" style="background:transparent;color:#e2e8f0;border:none;cursor:pointer;">✕</button>
+      </div>
+      <div style="padding:16px;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;">
+        <div style="aspect-ratio:16/9;background:#111;border-radius:8px;display:flex;align-items:center;justify-content:center;">占位：摄像头 1<br><small>现场部署时替换为真实视频流</small></div>
+        <div style="aspect-ratio:16/9;background:#111;border-radius:8px;display:flex;align-items:center;justify-content:center;">占位：摄像头 2<br><small>现场部署时替换为真实视频流</small></div>
+        <div style="aspect-ratio:16/9;background:#111;border-radius:8px;display:flex;align-items:center;justify-content:center;">占位：摄像头 3<br><small>现场部署时替换为真实视频流</small></div>
+      </div>
+      <div style="padding:12px 16px;border-top:1px solid #1f2937;color:#94a3b8;font-size:12px;">接入方式：登记 /api/camera-assets，生产环境通过流媒体网关转 HLS/WebRTC。</div>
+    </form>
+  `;
+  document.body.appendChild(modal);
+  modal.showModal();
+  modal.addEventListener('close', () => modal.remove());
+};
+
+// 平台侧聚焦巡检路线（由卡片触发）
+window.__twinFocusRoute = (route) => {
+  if (!route || !Array.isArray(route.checkpoints)) return;
+  route.checkpoints.forEach((cp, i) => {
+    if (cp.position) {
+      annotationManager.add({ id: `ir-${route.id}-${i}`, text: `${i + 1}. ${cp.name || '检查点'}`, position: cp.position, color: '#67e8f9' });
+    }
+  });
+  (async () => {
+    for (const cp of route.checkpoints) {
+      if (cp.assetCode) focusAssetByCode(cp.assetCode);
+      else if (cp.position) viewPresetManager.applyPreset({ cameraPosition: { x: cp.position.x + 30, y: cp.position.y + 30, z: cp.position.z + 30 }, target: cp.position, fov: 60 });
+      await new Promise((r) => setTimeout(r, 1200));
+    }
+  })();
+};
+
+// 园区参观漫游（驾驶舱/大屏卡片触发）
+window.__startCampusTour = () => {
+  if (camTween) return;
+  const waypoints = [
+    { pos: [180, 120, 180], target: [0, 0, 0] },
+    { pos: [80, 60, 80], target: [30, 0, 20] },
+    { pos: [-60, 50, 100], target: [-40, 0, 10] },
+    { pos: [0, 140, -120], target: [0, 0, 0] },
+  ];
+  let idx = 0;
+  showToast('开始园区自动漫游');
+  function flyNext() {
+    if (idx >= waypoints.length) { showToast('园区漫游结束'); return; }
+    const wp = waypoints[idx++];
+    camTween = { fromP: camera.position.clone(), toP: new THREE.Vector3(...wp.pos), fromT: controls.target.clone(), toT: new THREE.Vector3(...wp.target), t: 0 };
+    setTimeout(flyNext, 3500);
+  }
+  flyNext();
+};
+window.__stopCampusTour = () => { camTween = null; showToast('已停止漫游'); };
+window.__toggleXray = () => {
+  const active = xrayController.toggle(0.35);
+  showToast(active ? 'X-Ray 透视已开启' : 'X-Ray 透视已关闭');
+};
+
+// 数据大屏模式：轮播平台页面
+initBigScreenMode();
+function initBigScreenMode() {
+  const app = document.getElementById('app');
+  if (!app) return;
+  const bar = document.createElement('div');
+  bar.className = 'big-screen-toolbar';
+  bar.innerHTML = `
+    <button id="bigscreen-toggle" type="button">🖥 大屏</button>
+    <button id="bigscreen-next" type="button" hidden>下一页</button>
+    <button id="bigscreen-exit" type="button" hidden>退出</button>
+  `;
+  document.body.appendChild(bar);
+
+  const shell = platformShell;
+  let playlist = [{ pageId: 'bigscreen', durationSec: 30 }, { pageId: 'cockpit', durationSec: 20 }, { pageId: 'energy', durationSec: 20 }, { pageId: 'alarms', durationSec: 20 }, { pageId: 'safety', durationSec: 20 }];
+  let index = 0;
+  let timer = null;
+  let progressEl = null;
+
+  function stop() {
+    clearInterval(timer);
+    timer = null;
+    if (progressEl) { progressEl.remove(); progressEl = null; }
+  }
+  function next() {
+    if (!shell) return;
+    index = (index + 1) % playlist.length;
+    shell.setActivePage(playlist[index].pageId);
+    schedule();
+  }
+  function schedule() {
+    stop();
+    const item = playlist[index];
+    if (!item || !item.durationSec) return;
+    progressEl = document.createElement('div');
+    progressEl.className = 'big-screen-progress';
+    progressEl.style.width = '0%';
+    app.appendChild(progressEl);
+    requestAnimationFrame(() => { if (progressEl) progressEl.style.width = '100%'; });
+    progressEl.style.transitionDuration = `${item.durationSec}s`;
+    timer = setInterval(next, item.durationSec * 1000);
+  }
+  function toggle() {
+    const active = app.classList.toggle('big-screen-mode');
+    document.getElementById('bigscreen-next').hidden = !active;
+    document.getElementById('bigscreen-exit').hidden = !active;
+    if (active) {
+      index = 0;
+      shell.setActivePage(playlist[0].pageId);
+      schedule();
+      resize();
+    } else {
+      stop();
+      shell.setActivePage('cockpit');
+      resize();
+    }
+  }
+
+  document.getElementById('bigscreen-toggle').onclick = toggle;
+  document.getElementById('bigscreen-next').onclick = next;
+  document.getElementById('bigscreen-exit').onclick = () => { app.classList.remove('big-screen-mode'); stop(); resize(); };
+}
 
 // ── 主循环 (WebGPU 用 setAnimationLoop，内部处理 async) ─────────────────────
 renderer.render(scene, camera); // 显式首帧，确保即使 rAF 异常也有画面
 
+let lastFrameTime = performance.now();
 renderer.setAnimationLoop(() => {
-  if (camTween) {
+  const now = performance.now();
+  const delta = Math.min(0.05, (now - lastFrameTime) / 1000);
+  lastFrameTime = now;
+
+  if (fpsRoam.active) {
+    fpsRoam.update(delta);
+  } else if (camTween) {
     camTween.t = Math.min(1, camTween.t + 0.045);
     const k = camTween.t < 0.5 ? 2 * camTween.t * camTween.t : 1 - Math.pow(-2 * camTween.t + 2, 2) / 2; // easeInOut
     camera.position.lerpVectors(camTween.fromP, camTween.toP, k);
@@ -248,34 +1184,29 @@ renderer.setAnimationLoop(() => {
   } else {
     controls.update();                       // 仅非补间时让 controls 接管
   }
+  dayNightController.update(delta);
+  measurementTool.updateLabels();
+  pointTagManager.update();
   renderer.render(scene, camera);
+  annotationManager.update();
 
-  // 先更新 FPS 读数(不依赖 stats，避免 stats 异常影响显示)
+  // 更新场景动画与专题图层
   frames += 1;
-  const now = performance.now();
-  if (now - fpsT > 500) {
-    fpsEl.textContent = String(Math.round((frames * 1000) / (now - fpsT)));
-    const info = renderer.info?.render;
-    drawEl.textContent = String(info?.drawCalls ?? info?.calls ?? '--');
-    frames = 0;
-    fpsT = now;
-  }
-
-  if (stats) { try { stats.update(); } catch { /* 忽略 stats 异常 */ } }
+  topicLayers?.update(now);
 });
 
 // ── DEV 调试句柄 (仅开发模式，便于运行时验证与手动调试) ─────────────────────
 if (import.meta.env.DEV) {
   window.__twin = {
-    renderer, scene, camera, controls, level1, level4, labelPanel,
+    renderer, scene, camera, controls, level1, level4,
     applyAssetTree, applyCadImage, getEnv: () => env,
     counts: () => ({
       buildings: level1.buildings.length,
       instances: level4.count,
       instanceMap: FactoryCoreSchema.instanceMap.size,
       drawCalls: renderer.info.render.drawCalls,
-      fps: Number(document.getElementById('stat-fps').textContent) || 0,
-      backend: document.getElementById('stat-backend').textContent,
+      fps: Math.round((frames * 1000) / (performance.now() - fpsT + 1)) || 0,
+      backend,
     }),
   };
 }
