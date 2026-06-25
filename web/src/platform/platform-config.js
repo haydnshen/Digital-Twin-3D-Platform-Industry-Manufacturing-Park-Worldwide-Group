@@ -36,12 +36,29 @@ export const ROLE_DENSITY = {
   VIEWER: 'minimal',
 };
 
+// 页面模式 (PAGE_REGISTRY.mode)：
+//   native-3d      —— 本项目 Three.js 三维运行台 (twin-3d 专属，作为 fallback 保留)
+//   layout         —— 现有 layout skeleton (admin / simulator / card-debugger / bigscreen 等)
+//   vendor-runtime —— 供应商运行端 iframe 承载 (启用时中区显示 iframe，未启用回退 layout)
+//   vendor-editor  —— 预留，本轮不启用编辑端嵌入 (Phase D)
+// 供应商运行端优先承载的业务模块：启用时这些模块中区显示 vendor iframe。
+export const VENDOR_RUNTIME_PAGE_IDS = new Set([
+  'cockpit', 'process', 'water-quality', 'dosing', 'equipment', 'workorder',
+  'network', 'alarms', 'video', 'safety', 'inspection', 'energy', 'analytics',
+]);
+
+function resolvePageMode(id) {
+  if (id === 'twin-3d') return 'native-3d';
+  if (VENDOR_RUNTIME_PAGE_IDS.has(id)) return 'vendor-runtime';
+  return 'layout';
+}
+
 export const PAGE_REGISTRY = Object.fromEntries(PLATFORM_MENU.map((item) => [
   item.id,
   {
     ...item,
     title: item.id === 'twin-3d' ? '三维园区运行台' : (item.id === 'bigscreen' ? '数据大屏' : `${item.name}工作台`),
-    mode: item.id === 'twin-3d' ? 'native-3d' : 'layout',
+    mode: resolvePageMode(item.id),
     layoutId: item.id,
     description: pageDescription(item.id),
   },

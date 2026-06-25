@@ -7,6 +7,56 @@ export function apiBase() {
   return location.port === '5174' ? `${location.protocol}//${location.hostname}:3000` : '';
 }
 
+// 供应商运行端公开配置 (后端不返回任何凭证)。失败时回退 disabled 空态，不抛错。
+export async function fetchVendorConfig() {
+  try {
+    const res = await fetch(`${apiBase()}/api/vendor/shanhaijing/config`, { headers: authHeaders() });
+    if (!res.ok) return disabledVendorConfig(`HTTP ${res.status}`);
+    const data = await res.json();
+    return normalizeVendorConfig(data);
+  } catch (err) {
+    return disabledVendorConfig(err?.message || 'network');
+  }
+}
+
+export function disabledVendorConfig(reason = 'unavailable') {
+  return {
+    vendor: 'shanhaijing',
+    enabled: false,
+    runtimeUrl: '',
+    runtimeOrigin: '',
+    editorUrl: '',
+    editorOrigin: '',
+    allowedOrigins: [],
+    visitorMode: true,
+    ssoMode: 'none',
+    projectId: '',
+    featureFlags: { embedRuntime: false, embedEditor: false, useVendorDataManager: false, useVendorReports: false },
+    __error: reason,
+  };
+}
+
+export function normalizeVendorConfig(data = {}) {
+  return {
+    vendor: data.vendor || 'shanhaijing',
+    enabled: data.enabled === true,
+    runtimeUrl: typeof data.runtimeUrl === 'string' ? data.runtimeUrl : '',
+    runtimeOrigin: typeof data.runtimeOrigin === 'string' ? data.runtimeOrigin : '',
+    editorUrl: typeof data.editorUrl === 'string' ? data.editorUrl : '',
+    editorOrigin: typeof data.editorOrigin === 'string' ? data.editorOrigin : '',
+    allowedOrigins: Array.isArray(data.allowedOrigins) ? data.allowedOrigins.filter(Boolean) : [],
+    visitorMode: data.visitorMode !== false,
+    ssoMode: data.ssoMode || 'none',
+    projectId: data.projectId || '',
+    featureFlags: {
+      embedRuntime: data.featureFlags?.embedRuntime !== false,
+      embedEditor: data.featureFlags?.embedEditor === true,
+      useVendorDataManager: data.featureFlags?.useVendorDataManager === true,
+      useVendorReports: data.featureFlags?.useVendorReports !== false,
+    },
+  };
+}
+
 export async function fetchTopicLayer(systemCode, siteCode) {
   const q = siteCode ? `?siteCode=${encodeURIComponent(siteCode)}` : '';
   const res = await fetch(`${apiBase()}/api/topic-layers/${encodeURIComponent(systemCode)}${q}`);

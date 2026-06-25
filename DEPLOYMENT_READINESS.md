@@ -86,6 +86,12 @@ Expected deployable demo status:
 - `helmetCsp`: true (recommended)
 - `streamingUpload`: true
 - `batchIngestor`: 含 `buffered`, `inserted`, `flushed`, `errors`
+- `vendor.shanhaijingEnabled`: 供应商运行端是否启用 (可选，默认 `false`，不影响 `ready`)
+- `vendor.shanhaijingRuntimeConfigured`: `runtimeUrl` 是否为有效 `http(s)` 地址
+- `vendor.shanhaijingAllowedOriginsConfigured`: `allowedOrigins` 是否非空
+- `vendor.shanhaijingUnsafeWildcardOrigin`: `allowedOrigins` 是否含 `*` (生产必须为 `false`)
+
+供应商配置字段仅展示，不纳入 `ready` 硬门槛：默认 `SHANHAIJING_ENABLED=0` 时整模块关闭，平台回退原生 Three.js / layout 骨架，部署不受影响。
 
 `jwtSecretStrong=false`, `corsNotWildcard=false`, `publicDemoOff=false`, or `demoSlotBindingOff=false` are acceptable only for local development and will make `/api/readiness` return `ready=false` in production.
 
@@ -237,3 +243,33 @@ Prometheus 抓取 `/metrics`、`/healthz`，Alertmanager 可按需接入企业�
 - Current station models are low-poly placeholders; real BIM/IFC 转换需配置 `CONVERTER_COMMAND` 与对应工具镜像。
 - `/api/model-uploads` 已改为流式磁盘上传 + 可选 S3/MinIO，大文件场景建议对象存储。
 - 平台模块卡片目前绑定最常用的能源/告警/工单/设备/审计/网关数据，其余工艺/水质/药剂/视频/安全/巡检模块仍需业务定制。
+
+## 11. 供应商运行端集成 (山海鲸 · Phase A)
+
+Phase A 只做「山海鲸运行端 iframe 嵌入 + 安全 postMessage 桥 + 后端供应商配置接口」，不碰编辑端、SAML2.0、供应商项目管理 API、真实账号登录。详见 `SHANHAIJING_VENDOR_INTEGRATION_DEV.md`。
+
+### 11.1 配置来源 (凭证只走环境变量)
+
+- 示例：`config/vendor-shanhaijing.example.json`（URL/origin/projectId/featureFlags 模板，不含任何凭证）。
+- 本地覆盖：`config/vendor-shanhaijing.local.json`（已加入 `.gitignore`，可放本地 URL/origin，**禁止放账号/密码/token**）。
+- 环境变量：`SHANHAIJING_*`（见 `.env.example`），优先级最高；账号/密码/token 只能来自 `SHANHAIJING_API_USERNAME / _PASSWORD / _TOKEN`，且**永不下发浏览器**。
+
+### 11.2 后端接口
+
+- `GET /api/vendor/shanhaijing/config`：公开返回 `enabled / runtimeUrl / runtimeOrigin / editorUrl / editorOrigin / allowedOrigins / visitorMode / ssoMode / projectId / featureFlags`；**绝不返回** username/password/token/apiBaseUrl/SAML 证书。
+- `POST /api/vendor/shanhaijing/message-audit`：记录 iframe 关键消息（direction/action/siteCode/assetCode/payload/createdAt）。`vendor_message_audit` 表存在则落库，否则回退结构化日志；接口始终返回 `{ok, persisted, vendor}`。
+- `/api/readiness` 新增 `checks.vendor` 四字段（见 §2）。
+
+### 11.3 生产安全要求
+
+- `SHANHAIJING_ENABLED=1` 时 `SHANHAIJING_ALLOWED_ORIGINS` 必须非空且**不得包含 `*`**，否则后端启动时 `validateProductionConfig` 拒绝启动。
+- postMessage 的 `targetOrigin` 锁死为 `runtimeOrigin`，**生产禁止 `*`**；前端桥对入站消息逐条校验 origin/action/payload。
+- 未配置（`SHANHAIJING_ENABLED=0`）时整模块关闭，13 个业务模块中区回退现有 layout 骨架，`twin-3d` 始终走原生 Three.js。
+
+### 11.4 验收要点
+
+- 未启用供应商：平台正常运行，点击模块显示原 layout skeleton，`/api/readiness` 不受影响。
+- 启用并配置 `runtimeUrl`：点击 vendor-runtime 模块中区加载 iframe；加载失败显示明确错误，不白屏。
+- 收到 `assetSelected / alarmSelected / stationSelected` 等入站消息：写入审计接口并派发 `vendor:*` 自定义事件。
+- 生产 `targetOrigin` 不允许为 `*`。
+

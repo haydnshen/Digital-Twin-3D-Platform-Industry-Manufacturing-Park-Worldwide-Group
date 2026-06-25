@@ -1,5 +1,6 @@
 import { PAGE_REGISTRY, PLATFORM_MENU, ROLE_DEFAULT_PAGE, ROLE_DENSITY } from './platform-config.js';
 import { renderPlatformLayout } from './layout-renderer.js';
+import { renderVendorRuntime } from './vendor-iframe.js';
 
 export function initPlatformShell({ onNavigate, context = {} } = {}) {
   const nav = document.getElementById('platform-module-nav');
@@ -7,6 +8,7 @@ export function initPlatformShell({ onNavigate, context = {} } = {}) {
   const workspace = ensureWorkspace(stage);
   const role = context.userRole || 'VIEWER';
   let activePageId = ROLE_DEFAULT_PAGE[role] || 'cockpit';
+  let vendorCleanup = null; // 当前页若挂载了供应商运行端 iframe，保存其清理句柄
 
   const visibleMenu = PLATFORM_MENU.filter((item) => isVisibleToRole(item, role));
 
@@ -19,29 +21,47 @@ export function initPlatformShell({ onNavigate, context = {} } = {}) {
     });
   }
 
+  // 统一的中区渲染：native-3d 隐藏 workspace；vendor-runtime 启用则嵌 iframe，
+  // 否则(含未启用/预留 vendor-editor)回退到现有 layout 骨架。
+  async function renderWorkspaceFor(page) {
+    if (vendorCleanup) { try { vendorCleanup(); } catch { /* ignore */ } vendorCleanup = null; }
+
+    if (page.mode === 'native-3d') {
+      workspace.hidden = true;
+      stage?.classList.remove('platform-workspace-open');
+      return;
+    }
+
+    workspace.hidden = false;
+    stage?.classList.add('platform-workspace-open');
+
+    if (page.mode === 'vendor-runtime') {
+      const result = await renderVendorRuntime(workspace, { page, context });
+      if (result?.state === 'ready') {
+        vendorCleanup = result.cleanup;
+        return;
+      }
+      // state === 'disabled' | 'error' → 回退现有 layout skeleton
+    }
+
+    // layout，或 vendor-runtime 未启用回退，或预留 vendor-editor → layout 骨架
+    await renderPlatformLayout(workspace, page, { navigate: setActivePage, density: ROLE_DENSITY[role] || 'full', ...context });
+  }
+
   async function setActivePage(pageId) {
     const page = PAGE_REGISTRY[pageId] || PAGE_REGISTRY['twin-3d'];
     activePageId = page.id;
     nav?.querySelectorAll('[data-page-id]').forEach((button) => {
       button.classList.toggle('active', button.dataset.pageId === activePageId);
     });
-    if (page.mode === 'native-3d') {
-      workspace.hidden = true;
-      stage?.classList.remove('platform-workspace-open');
-    } else {
-      workspace.hidden = false;
-      stage?.classList.add('platform-workspace-open');
-      await renderPlatformLayout(workspace, page, { navigate: setActivePage, density: ROLE_DENSITY[role] || 'full', ...context });
-    }
+    await renderWorkspaceFor(page);
     onNavigate?.(page);
   }
 
   setActivePage(activePageId);
 
   async function refresh() {
-    if (PAGE_REGISTRY[activePageId]?.mode !== 'native-3d') {
-      await renderPlatformLayout(workspace, PAGE_REGISTRY[activePageId], { navigate: setActivePage, density: ROLE_DENSITY[role] || 'full', ...context });
-    }
+    await renderWorkspaceFor(PAGE_REGISTRY[activePageId] || PAGE_REGISTRY['twin-3d']);
   }
 
   return {

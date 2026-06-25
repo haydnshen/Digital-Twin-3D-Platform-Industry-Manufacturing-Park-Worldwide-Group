@@ -1268,3 +1268,65 @@ Notes:
 - Production build passes.
 - Vite still reports the known `three` chunk >500KB warning. This is expected until the 3D runtime is dynamically imported or split into a separate route.
 - The reference `app-config.json` only exposed cockpit/equipment layout samples, so this implementation uses the reference protocol pattern instead of depending on an incomplete export.
+
+## 2026-06-25 - 山海鲸供应商方案审核与集成开发说明
+
+Scope:
+- Review supplier document `E:\Codex_project\mrzhaofu\tech\mow.txt` for replacing part of the current self-built frontend and middle-platform channel deployment work.
+
+Changed:
+- Added `SHANHAIJING_VENDOR_INTEGRATION_DEV.md`.
+  - Summarizes supplier strengths: zero-code editor, viewer deployment, data manager, report portal, GIS/3D integration, IoT/video protocols, CSaaS/private deployment, iframe/postMessage/API/SSO integration.
+  - Defines the recommended hybrid architecture: supplier product handles mature visualization/runtime/editor/report delivery; this project retains business data, asset semantics, EMS/topic layers, security, deployment readiness, and fallback Three.js runtime.
+  - Provides Claude Code implementation tasks for vendor config, backend API proxy, iframe runtime component, postMessage bridge, platform registry integration, asset mapping, readiness checks, and phased acceptance criteria.
+  - Lists supplier confirmation questions for licensing, offline deployment, postMessage schema, API capability, SAML2.0, viewer Web sharing, data manager outputs, video authorization, and model/runtime performance.
+
+Notes:
+- Do not hardcode supplier credentials or tokens.
+- Do not replace existing Three.js runtime immediately; keep it as fallback and as the project-owned business/EMS demonstration surface.
+- Production postMessage must use origin allowlists and action/payload validation.
+
+## 2026-06-25 - Phase A: 山海鲸运行端 iframe 嵌入 + 安全 postMessage 桥 + 后端配置接口
+
+Scope:
+- 按 SHANHAIJING_VENDOR_INTEGRATION_DEV.md 落地 Phase A：只做运行端嵌入 + 安全桥 + 后端供应商配置接口。不碰编辑端嵌入、SAML2.0、供应商项目管理 API、真实账号登录。
+
+前置修复 (重要):
+- 发现 `backend/server.js` 在 commit 9a33987 被意外截断为 1 行 mojibake (`1 insertion(+), 3075 deletions(-)`)，即项目记录在案的 PowerShell/BOM 写入损坏。已从 commit fed5a7f 恢复完整 3075 行 Express 服务 (readiness/alarms/energy/model/supplier 等端点齐全)，`node --check` 通过，与当前 `lib/batch-ingestor.js` (BatchIngestor/add/addAlarmEval/setAlarmEvaluator/getMetrics/close) API 兼容。未 commit，仅恢复工作区。
+
+Changed:
+- 配置层:
+  - 新增 `config/vendor-shanhaijing.example.json` (enabled/runtimeOrigin/runtimeUrl/editorOrigin/editorUrl/allowedOrigins/visitorMode/ssoMode/apiBaseUrl/projectId/featureFlags.*，无任何凭证)。
+  - `.env.example` 增加 `SHANHAIJING_ENABLED/_RUNTIME_URL/_RUNTIME_ORIGIN/_EDITOR_URL/_EDITOR_ORIGIN/_API_BASE_URL/_API_USERNAME/_API_PASSWORD/_API_TOKEN/_ALLOWED_ORIGINS`，全部空值。
+  - `.gitignore` 忽略 `config/vendor-shanhaijing.local.json` (example 保留入库)。
+- 后端:
+  - 新增 `backend/vendor-shanhaijing.js`: loadVendorConfig(env>local.json>默认，凭证只来自 env)、getPublicVendorConfig (只返回公开字段，绝不返回账号/密码/token/apiBaseUrl)、getVendorReadiness (4 字段)、validateProductionVendorConfig (enabled=true 时强制非空且非 * 的 allowedOrigins + runtimeOrigin)、registerVendorRoutes。
+  - `backend/server.js` 增量接线: require vendor 模块; `ALWAYS_PUBLIC_GETS` 增 `/vendor/shanhaijing/config`; `validateProductionConfig` 增供应商生产校验; `/api/readiness` 增 `checks.vendor` (不纳入 ready 硬门槛); 注册 `GET /api/vendor/shanhaijing/config` (公开) 与 `POST /api/vendor/shanhaijing/message-audit` (需登录，DB 表缺失回退日志)。
+- 前端:
+  - 新增 `web/src/platform/vendor-iframe.js`: 拉取公开配置; enabled=false 或 runtimeUrl 空 → 渲染"未启用"空态并返回 `state=disabled` 让壳回退 layout; 启用则 sandbox iframe + loading/error 状态; 默认入站 handlers 审计 + 派发 `vendor:*` 自定义事件。
+  - 新增 `web/src/platform/vendor-bridge.js`: sendVendorMessage (出站 action 白名单 + targetOrigin 锁死 runtimeOrigin，禁 *); createVendorMessageListener (入站逐条校验 origin∈allowedOrigins/action 白名单/payload 对象; "*" 不当通配放行); postMessageAudit best-effort。禁 eval/Function/任意跳转/storage。
+  - `web/src/data/data-client.js` 增 fetchVendorConfig/normalizeVendorConfig/disabledVendorConfig。
+- 平台壳:
+  - `web/src/platform/platform-config.js`: PAGE_REGISTRY.mode 支持 native-3d/layout/vendor-runtime/vendor-editor; 13 业务模块 (cockpit/process/water-quality/dosing/equipment/workorder/network/alarms/video/safety/inspection/energy/analytics) 标 vendor-runtime; twin-3d 仍 native-3d; admin/simulator/card-debugger/bigscreen 仍 layout。
+  - `web/src/platform/platform-shell.js`: vendor-runtime 启用→中区挂 iframe 并持有 cleanup; 未启用/出错→回退 renderPlatformLayout 骨架; 切页/native-3d 自动拆卸 iframe 与 message 监听。
+  - `web/src/ui/layout.css`: 增 vendor-runtime 容器/iframe/loading/error/disabled 样式。
+- 文档: `DEPLOYMENT_READINESS.md` 增 §2 vendor readiness 字段与 §11 供应商运行端集成章节。
+
+Security:
+- 凭证只走 env，公开配置接口无任何 secret (运行时验证 hasSecret=false)。
+- 生产 enabled=true 且 allowedOrigins 空或含 * 时后端拒绝启动。
+- postMessage targetOrigin 禁 *；入站 origin/action/payload 三重校验。
+
+Verification:
+- `node --check backend/server.js / backend/vendor-shanhaijing.js / web/src/main.js / web/src/platform/platform-shell.js / web/src/platform/platform-config.js / web/src/platform/vendor-iframe.js / web/src/platform/vendor-bridge.js / web/src/data/data-client.js` 全部通过。
+- 供应商配置逻辑运行时冒烟通过 (默认 disabled 无 secret; 启用后 readiness 正确; 通配 origin 被生产校验拦截)。
+- `npm run build -- --configLoader runner` 通过 (仅遗留 three chunk >500KB 已知告警)。
+- PAGE_REGISTRY 模式校验: vendor-runtime 13 个 / native-3d 仅 twin-3d / layout 4 个。
+
+Next TODO (Phase B/C/D):
+- Phase B: vendor_asset_bindings / JSON 映射 + locateAsset/openStation/switchSite 双向联动 + assetSelected→右侧对象状态实时刷新。
+- Phase C: backend token 缓存与刷新 + project list/add/copy 代理 + RBAC 限管理员。
+- Phase D: vendor-editor 编辑端 iframe (本轮仅预留 mode，不启用) + SAML2.0/SSO + admin/studio 权限边界。
+- `vendor_message_audit` 建表 (db/init.sql) 以替代当前日志回退。
+- 浏览器联调 (本环境 Vite optimizer 受限) 验证 iframe 加载/失败空态/入站消息审计。
+

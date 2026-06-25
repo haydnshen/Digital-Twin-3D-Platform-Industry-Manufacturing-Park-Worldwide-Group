@@ -4,6 +4,8 @@
 .env
 .env.local
 .env.*.local
+# 山海鲸供应商本地配置 (可能含本地 URL/origin，凭证仍只走 .env)；example 文件保留入库
+config/vendor-shanhaijing.local.json
 .aider*
 .claude/
 .kimi/
