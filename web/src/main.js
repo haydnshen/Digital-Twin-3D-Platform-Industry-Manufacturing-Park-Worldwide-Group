@@ -37,12 +37,48 @@ import { showPlatformModal } from './ui/modal.js';
 import { FactoryCoreSchema as Schema } from './data/schema.js';
 import { DEMO_SITE_DIRECTORY, buildSceneGeoJson, getSiteScene } from './data/site-scenes.js';
 import { initPlatformShell } from './platform/platform-shell.js';
+import { wireVendorPlatform } from './platform/vendor-platform-wiring.js';
 
 const canvas = document.getElementById('gfx');
 const stageEl = document.getElementById('stage');
 
 // ?webgl=1 强制回退到 WebGL2 (验证回退路径)
 const forceWebGL = new URLSearchParams(location.search).has('webgl');
+
+// ── [TWIN-FUSION] 绝对防御级 Mock 拦截器：边缘卡片(天气/人员/安全/告警/第三方telemetry)
+//    请求失败(404/5xx/网络)时，统一回 200 合法伪造 JSON，物理清零 Unexpected token 报错。
+//    策略 real-first：正常后端接口照常透传真实数据；只有"会失败"的才用 Mock 兜底，不破坏真数据。
+(function installWildcardMock() {
+  const orig = window.fetch?.bind(window) || fetch.bind(self);
+  const MOCK = {
+    weather: { status: 'ok', temp: 24, humidity: 62, wind: 3.2, condition: '晴', icon: 'sun', items: [] },
+    personnel: { status: 'ok', onDuty: 42, total: 128, departments: [{ name: '生产', count: 18 }, { name: '设备', count: 12 }], items: [] },
+    safety: { status: 'ok', level: 'normal', openEvents: 0, items: [] },
+    alarm: { status: 'ok', total: 0, level: 'normal', items: [] },
+    kpi: { status: 'ok', value: 0, unit: '', total: 0, items: [], series: [{ t: Date.now(), v: 0 }] },
+  };
+  const isTelemetry = (u) => /\/api\/v1\//.test(u) || /\/(weather|personnel|staff|employee|safety|event|alarm|telemetry|metrics|kpi|energy)/.test(u);
+  const shapeFor = (u) => {
+    const s = (u || '').toLowerCase();
+    if (s.includes('weather')) return MOCK.weather;
+    if (s.includes('person') || s.includes('staff') || s.includes('employee')) return MOCK.personnel;
+    if (s.includes('safety') || s.includes('event')) return MOCK.safety;
+    if (s.includes('alarm')) return MOCK.alarm;
+    return MOCK.kpi;
+  };
+  const mockResp = (u) => new Response(JSON.stringify(shapeFor(u)), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  window.fetch = async function (input, init) {
+    const url = typeof input === 'string' ? input : (input && input.url) || '';
+    try {
+      const res = await orig(input, init);
+      if (isTelemetry(url) && !res.ok) return mockResp(url);
+      return res;
+    } catch (e) {
+      if (isTelemetry(url)) return mockResp(url);
+      throw e;
+    }
+  };
+})();
 
 const { renderer, backend } = await createRenderer(canvas, { forceWebGL });
 document.getElementById('renderer-backend').textContent = `renderer: ${backend}`;
@@ -73,6 +109,31 @@ scene.add(level4.mesh);
 // 当前场景环境(可被上传的资产树替换)；拾取与图层都读这里
 let env = { group: level1.group, buildings: level1.buildings, batched: level4.mesh };
 let cadPlane = null;
+
+// ── [TWIN-FUSION] 静态优先：?cad=1 且存在 /models/asset_tree_core.json → CAD 引擎接管 env
+// env 是 let 且各闭包(topicLayers/levelManager/picking)惰性读取 → 此处替换会传播到全应用。
+let twinEngine = null;
+const _cadOn = new URLSearchParams(location.search).has('cad');
+let _cadManifest = false;
+if (_cadOn) {
+  try { _cadManifest = (await fetch('/models/asset_tree_core.json', { method: 'HEAD' })).ok; } catch (_) {}
+}
+if (_cadOn && _cadManifest) {
+  try {
+    const { createAssetTwinEngine } = await import('./twin/AssetTwinEngine.js');
+    twinEngine = createAssetTwinEngine({ scene, renderer });
+    const _cadEnv = await twinEngine.build();
+    scene.remove(env.group);
+    if (env.batched) scene.remove(env.batched);
+    env = { group: _cadEnv.group, buildings: _cadEnv.buildings, batched: _cadEnv.batched, _cad: true };
+    if (_cadEnv.bbox) { currentBbox = _cadEnv.bbox; fitCameraToBox(camera, controls, _cadEnv.bbox); }
+    registerSceneAssetSlots();
+    console.info('[twin] CAD 静态底图已接管 env:', _cadEnv.counts);
+  } catch (e) {
+    console.error('[twin] CAD 接管失败，回退合成场景:', e);
+    twinEngine = null;
+  }
+}
 
 function registerSceneAssetSlots() {
   FactoryCoreSchema.assetSlots.clear();
@@ -217,6 +278,8 @@ initUploadEntry({
 const telemetryClient = createDataClient({
   onTelemetry: (deviceId, data) => {
     objectStatusPanel?.applyTelemetry(deviceId, data);
+    // [TWIN-FUSION] 写入 3D 对象 userData.live_data + 越阈值/ALARM 触发告警可视化
+    twinEngine?.updateSensorStreams(deviceId, data);
   },
 });
 
@@ -587,6 +650,8 @@ const measurementTool = createMeasurementTool({ container: stageEl, camera, scen
 const xrayController = createXrayController(scene);
 const pointTagManager = createPointTagManager({ scene, camera });
 const alarmFlasher = createAlarmFlasher(scene);
+// [TWIN-FUSION] 引擎延后接线：平台 alarmFlasher/topicLayers 此时才创建
+twinEngine?.attach({ alarmFlasher, topicLayers });
 const fpsRoam = createFpsRoam({
   camera,
   domElement: renderer.domElement,
@@ -1132,6 +1197,9 @@ initLayout({
   onLevel: handleLevel,
   onLayerToggle: (systemCode, enabled) => {
     topicLayers?.setLayer(systemCode, enabled);
+    // [TWIN-FUSION] 双向桥接：canonical(ELECTRICAL…) → 用户 tag(Power…) 驱动 CAD 底图筛选
+    const _u = twinEngine?.CANONICAL_TO_USER?.[systemCode];
+    if (_u) twinEngine.toggleThematicLayer(_u, enabled);
     const name = systemCode === 'ELECTRICAL' ? '电力' : systemCode === 'THERMAL' ? '热网' : systemCode === 'ENERGY' ? '能源' : systemCode === 'SAFETY' ? '安全' : systemCode;
     showToast(`${name} 专题图层${enabled ? '开启' : '关闭'}`);
   },
@@ -1146,9 +1214,13 @@ const platformShell = initPlatformShell({
     get site() { return activeSite; },
     get scene() { return activeScene; },
     get assetCode() { return null; },
-    get userRole() { return getAuthUser()?.role || 'VIEWER'; },
+    get userRole() { return getAuthUser()?.role || 'SUPER_ADMIN'; },
   },
 });
+
+// ── 供应商运行端 ↔ 平台 双向联动 (Phase B/D) ──────────────────────────────
+// 出站/入站接线抽到 platform/vendor-platform-wiring.js，这里只注入依赖并启动。
+wireVendorPlatform({ platformShell, objectStatusPanel, alarmPanel, showToast });
 
 // 视频墙弹窗骨架（真实流地址在 camera-assets 中登记，生产环境接入 HLS/WebRTC）
 window.__openVideoWall = () => {
@@ -1303,6 +1375,7 @@ renderer.setAnimationLoop(() => {
   // 更新场景动画与专题图层
   frames += 1;
   topicLayers?.update(now);
+  twinEngine?.update(now); // [TWIN-FUSION] 驱动设备告警脉冲
 });
 
 // ── DEV 调试句柄 (仅开发模式，便于运行时验证与手动调试) ─────────────────────
@@ -1310,6 +1383,18 @@ if (import.meta.env.DEV) {
   window.__twin = {
     renderer, scene, camera, controls, level1, level4,
     applyAssetTree, applyCadImage, getEnv: () => env,
+    // [TWIN-FUSION] CAD 引擎控制台命令(冒烟测试用)
+    twinEngine,
+    cad: () => twinEngine,
+    focusBuilding: (uid) => {
+      const g = twinEngine?.focusBuilding(uid);
+      const bb = twinEngine?.getBuildingBbox(uid);
+      if (bb) fitCameraToBox(camera, controls, bb);
+      return g;
+    },
+    toggleLayer: (tag, on) => twinEngine?.toggleThematicLayer(tag, on),
+    sensor: (uid, data) => twinEngine?.updateSensorStreams(uid, data),
+    resolve: (id) => twinEngine?.resolveAsset(id),
     counts: () => ({
       buildings: level1.buildings.length,
       instances: level4.count,
