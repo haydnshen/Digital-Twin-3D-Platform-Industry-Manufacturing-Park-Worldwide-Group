@@ -251,6 +251,9 @@ const WRITE_RULES = [
     { test: (m, p) => ['POST','PATCH','PUT','DELETE'].includes(m) && /^\/points(\/|$)/.test(p), roles: ADMIN_UP },
     { test: (m, p) => ['POST','PATCH','PUT','DELETE'].includes(m) && /^\/edge-gateways(\/|$)/.test(p), roles: ADMIN_UP },
     { test: (m, p) => ['POST','PATCH','PUT'].includes(m) && /^\/supplier-packages(\/|$)/.test(p), roles: ADMIN_UP },
+    // 供应商资产映射 / 本地项目登记写操作：OPERATOR 及以上 (Phase B)
+    { test: (m, p) => ['POST','PUT','DELETE'].includes(m) && /^\/vendor\/shanhaijing\/bindings(\/|$)/.test(p), roles: OPS_UP },
+    { test: (m, p) => m === 'POST' && /^\/vendor\/shanhaijing\/projects\/local/.test(p), roles: OPS_UP },
     { test: (m, p) => ['POST','PATCH','PUT'].includes(m) && /^\/(model-uploads|model-versions)(\/|$)/.test(p), roles: ADMIN_UP },
     { test: (m, p) => ['POST','PATCH','PUT','DELETE'].includes(m) && /^\/view-presets(\/|$)/.test(p), roles: ADMIN_UP },
     { test: (m, p) => ['POST','PATCH','PUT','DELETE'].includes(m) && /^\/scene-annotations(\/|$)/.test(p), roles: OPS_UP },
@@ -3064,6 +3067,9 @@ async function start() {
         process.exit(1);
     }
     await applySchema();
+    // 供应商集成表 (vendor_projects / vendor_asset_bindings / vendor_message_audit)
+    // 独立幂等迁移，失败不阻塞主服务 (绑定/审计接口会优雅回退日志)。
+    await vendorShj.ensureVendorSchema(q);
     await seedUsers();
     await ensureMqttUsers();
     await refreshThresholdCache();
