@@ -18,6 +18,8 @@ export const PLATFORM_MENU = [
   { id: 'admin', code: 'M15', name: '设置', group: '平台治理', status: 'skeleton', roles: ['ADMIN', 'SUPER_ADMIN'] },
   { id: 'simulator', code: 'DEV', name: '模拟器', group: '平台治理', status: 'skeleton', roles: ['SUPER_ADMIN'] },
   { id: 'card-debugger', code: 'DEV', name: '卡片调试器', group: '平台治理', status: 'skeleton', roles: ['SUPER_ADMIN'] },
+  // 供应商编辑端 (Phase D)：默认不启用，需 SHANHAIJING_EDITOR_ENABLED + admin/studio 角色
+  { id: 'vendor-editor', code: 'M17', name: '供应商编辑端', group: '平台治理', status: 'skeleton', roles: ['ADMIN', 'SUPER_ADMIN'] },
 ];
 
 // 按角色的默认首页
@@ -49,6 +51,7 @@ export const VENDOR_RUNTIME_PAGE_IDS = new Set([
 
 function resolvePageMode(id) {
   if (id === 'twin-3d') return 'native-3d';
+  if (id === 'vendor-editor') return 'vendor-editor';
   if (VENDOR_RUNTIME_PAGE_IDS.has(id)) return 'vendor-runtime';
   return 'layout';
 }
@@ -252,6 +255,7 @@ function pageDescription(id) {
     admin: '用户权限、菜单品牌、数据源、网关和部署运行。',
     simulator: '现场数据未接入前的点位、命令、报警和统计模拟。',
     'card-debugger': '卡片变体、绑定、空态、极值和布局尺寸调试。',
+    'vendor-editor': '山海鲸编辑端嵌入 (admin/studio)；默认关闭，需配置 EDITOR_URL/ORIGIN/ENABLED。',
   };
   return descriptions[id] || '平台模块工作区。';
 }

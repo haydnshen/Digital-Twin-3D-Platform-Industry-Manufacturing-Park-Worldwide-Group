@@ -108,6 +108,40 @@ export function sendVendorMessage(iframeEl, config, action, payload = {}) {
   }
 }
 
+// --- Phase B: 出站语义封装 (sendFn = 活动供应商 iframe 的 send 闭包) -----
+// 这些只构造白名单内的 payload，真正的 origin/action/payload 校验仍在
+// sendVendorMessage (经 send 闭包) 内完成。返回 true=已发送。
+export function locateAsset(sendFn, asset = {}) {
+  if (typeof sendFn !== 'function') return false;
+  const assetCode = String(asset.assetCode || '').trim();
+  if (!assetCode) { console.warn('[vendor-bridge] locateAsset 缺少 assetCode'); return false; }
+  return sendFn('locateAsset', {
+    assetCode,
+    siteCode: String(asset.siteCode || ''),
+    vendorElementId: String(asset.vendorElementId || ''),
+    vendorProjectId: String(asset.vendorProjectId || ''),
+    level: String(asset.level || ''),
+  });
+}
+
+export function openStation(sendFn, station = {}) {
+  if (typeof sendFn !== 'function') return false;
+  const stationCode = String(station.stationCode || station.assetCode || '').trim();
+  if (!stationCode) { console.warn('[vendor-bridge] openStation 缺少 stationCode'); return false; }
+  return sendFn('openStation', {
+    stationCode,
+    siteCode: String(station.siteCode || ''),
+    vendorElementId: String(station.vendorElementId || ''),
+  });
+}
+
+export function switchSite(sendFn, site = {}) {
+  if (typeof sendFn !== 'function') return false;
+  const siteCode = String(site.siteCode || '').trim();
+  if (!siteCode) { console.warn('[vendor-bridge] switchSite 缺少 siteCode'); return false; }
+  return sendFn('switchSite', { siteCode, vendorProjectId: String(site.vendorProjectId || '') });
+}
+
 // --- 入站：iframe → 平台 ------------------------------------------------
 // handlers: { assetSelected(payload, env), alarmSelected(...), ... , onAny(event) }
 // 返回一个可 removeEventListener 的监听器函数；销毁时务必调用 stop()。

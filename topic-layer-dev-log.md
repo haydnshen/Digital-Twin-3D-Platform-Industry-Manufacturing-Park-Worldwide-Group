@@ -1330,3 +1330,46 @@ Next TODO (Phase B/C/D):
 - `vendor_message_audit` 建表 (db/init.sql) 以替代当前日志回退。
 - 浏览器联调 (本环境 Vite optimizer 受限) 验证 iframe 加载/失败空态/入站消息审计。
 
+## 2026-06-26 - Phase B/C/D: 供应商资产映射联动 + API 代理骨架 + 编辑端/SSO 骨架
+
+Scope:
+- 在 Phase A 基础上一次性推进 B/C/D 可运行骨架，严格安全边界：不硬编码凭证、默认关闭一切远程联调、保留 Three.js runtime 与业务后端。
+
+Changed:
+- DB (独立幂等迁移，不动 init.sql 已有表):
+  - 新增 `db/migrations/vendor-shanhaijing.sql`：`vendor_projects` / `vendor_asset_bindings` (含 vendor+site+asset 唯一索引) / `vendor_message_audit` (BIGSERIAL)，全部 `CREATE TABLE IF NOT EXISTS`。
+- 后端 (`backend/vendor-shanhaijing.js` 大幅扩展 + `server.js` 增量接线):
+  - 配置层增 `editorEnabled/projectProxyEnabled/allowRemoteCalls/ssoEnabled/ssoIssuer/ssoEntryPoint/ssoCert/tokenCacheTtl` (凭证/safety 字段仅 env)。
+  - `ensureVendorSchema(q)`：启动时读迁移 SQL 经 `pool.query` 应用；失败不阻塞主服务。
+  - Phase B 接口：`GET/POST/PUT/DELETE /api/vendor/shanhaijing/bindings`、`GET /api/vendor/shanhaijing/projects`、`POST /api/vendor/shanhaijing/projects/local`；写操作校验 siteCode/assetCode/vendorElementId；upsert 走唯一索引。
+  - Phase C 接口：`POST /auth/token`、`GET/POST /remote-projects`、`POST /remote-projects/copy`；admin only；`callVendorApi` 带 AbortController 超时 + baseUrl origin 校验；`projectProxyEnabled && allowRemoteCalls && apiConfigured` 全满足才发请求，否则 `proxyNotReady` 返回 501/502；token 缓存服务端内存 (`tokenCache` Map + TTL)，永不下发。
+  - Phase D 接口：`GET /editor-config` (admin only)、`GET /sso/metadata` (stub)、`POST /sso/assertion` (stub 501，不造假 SAML)。
+  - readiness 增 `shanhaijingApiConfigured/shanhaijingProjectProxyEnabled/shanhaijingTokenMode/shanhaijingRemoteApiSafe/shanhaijingEditorConfigured`；生产校验扩展 editor/sso/proxy。
+  - `server.js`：WRITE_RULES 增 bindings(OPS_UP)/projects-local(OPS_UP)；start() 在 applySchema 后调 `ensureVendorSchema(q)`；公开 GET 仍只 `/vendor/shanhaijing/config`。
+- 前端:
+  - `vendor-bridge.js` 增出站语义封装 `locateAsset/openStation/switchSite` (只构造白名单 payload，校验仍在 sendVendorMessage)。
+  - `vendor-iframe.js` 重构为通用 `mountIframe`，新增 `renderVendorEditor` (严格门禁：editorEnabled+editorUrl+editorOrigin+admin 角色，缺失显示 disabled/forbidden；编辑端 sandbox 去掉 popups/forms)。
+  - `data-client.js` 增 `fetchVendorBindings/saveVendorBinding/updateVendorBinding/deleteVendorBinding/fetchVendorProjects/createVendorProjectLocal/fetchVendorEditorConfig/fetchVendorSsoMetadata`。
+  - `platform-config.js` 增 `vendor-editor` 页面 (mode vendor-editor，仅 ADMIN/SUPER_ADMIN)。
+  - `platform-shell.js` 处理 vendor-editor 模式；暴露 `vendorBridge` API (locateAsset 解析绑定后发送 / openStation / switchSite)，跟踪活动 `vendorSend`。
+  - `main.js` 接入 `vendor:asset-selected→objectStatusPanel`、`vendor:alarm-selected→alarmPanel.refresh`、`vendor:station-selected→站房入口(预留)`、`vendor:runtime-error→toast`；暴露 `window.__vendor` 出站桥。
+- 配置/文档: `config/vendor-shanhaijing.example.json` + `.env.example` 增 Phase C/D 字段 (全空值/说明)；`DEPLOYMENT_READINESS.md` §2 增 readiness 字段、§11 扩为 A/B/C/D + §11.8 人工待提供清单。
+
+Security:
+- 公开配置/编辑端配置运行时验证无 secret (apiToken/username/password/apiBaseUrl/ssoCert/allowRemoteCalls 均不在对外接口)。
+- 远程供应商 API 默认不调用 (PROJECT_PROXY_ENABLED=0 且 ALLOW_REMOTE_CALLS=0)；token 仅服务端内存；所有远程请求带超时 + origin 校验；代理/编辑端 admin only。
+- postMessage targetOrigin 锁死 (runtime/editor origin)，禁 *；入站 origin/action/payload 三重校验；编辑端 sandbox 更严。
+- SAML 断言接口 stub 501，不生成假登录态；SSO 证书只走 env。
+
+Verification:
+- `node --check` 全过：backend/server.js、backend/vendor-shanhaijing.js、web/src/main.js、platform-shell.js、platform-config.js、vendor-iframe.js、vendor-bridge.js、data-client.js。
+- vendor 模块运行时冒烟：15 路由注册正常；默认 readiness 全 false/none、remoteApiSafe=true；公开配置无 secret。
+- `npm run build -- --configLoader runner` 通过 (仅遗留 three chunk 告警)。
+
+Next TODO (需人工/真实供应商信息):
+- 真实运行端/编辑端 URL+origin、供应商 API base_url+凭证、postMessage 正式 action/payload schema、elementUID 稳定性。
+- SAML IdP Issuer/Entry Point/证书 (仅 env)。
+- 批准联调后置 PROJECT_PROXY_ENABLED=1 + ALLOW_REMOTE_CALLS=1，并在 auth/token 解析真实 token 写入服务端缓存。
+- 浏览器联调 (本环境 Vite optimizer 受限) 验证 iframe/双向联动/编辑端门禁。
+
+

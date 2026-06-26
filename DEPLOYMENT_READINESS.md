@@ -90,6 +90,11 @@ Expected deployable demo status:
 - `vendor.shanhaijingRuntimeConfigured`: `runtimeUrl` 是否为有效 `http(s)` 地址
 - `vendor.shanhaijingAllowedOriginsConfigured`: `allowedOrigins` 是否非空
 - `vendor.shanhaijingUnsafeWildcardOrigin`: `allowedOrigins` 是否含 `*` (生产必须为 `false`)
+- `vendor.shanhaijingApiConfigured`: 是否配置了 `API_BASE_URL` + token/账号密码 (Phase C)
+- `vendor.shanhaijingProjectProxyEnabled`: 项目代理 feature flag 是否开启 (Phase C)
+- `vendor.shanhaijingTokenMode`: `server-side-cache` | `none` (token 永不下发浏览器)
+- `vendor.shanhaijingRemoteApiSafe`: 远程调用是否受控 (未批准或指向校验过的 origin)
+- `vendor.shanhaijingEditorConfigured`: 编辑端 `editorEnabled + editorUrl + editorOrigin` 是否齐备 (Phase D)
 
 供应商配置字段仅展示，不纳入 `ready` 硬门槛：默认 `SHANHAIJING_ENABLED=0` 时整模块关闭，平台回退原生 Three.js / layout 骨架，部署不受影响。
 
@@ -244,9 +249,9 @@ Prometheus 抓取 `/metrics`、`/healthz`，Alertmanager 可按需接入企业�
 - `/api/model-uploads` 已改为流式磁盘上传 + 可选 S3/MinIO，大文件场景建议对象存储。
 - 平台模块卡片目前绑定最常用的能源/告警/工单/设备/审计/网关数据，其余工艺/水质/药剂/视频/安全/巡检模块仍需业务定制。
 
-## 11. 供应商运行端集成 (山海鲸 · Phase A)
+## 11. 供应商集成 (山海鲸 · Phase A/B/C/D)
 
-Phase A 只做「山海鲸运行端 iframe 嵌入 + 安全 postMessage 桥 + 后端供应商配置接口」，不碰编辑端、SAML2.0、供应商项目管理 API、真实账号登录。详见 `SHANHAIJING_VENDOR_INTEGRATION_DEV.md`。
+Phase A 运行端 iframe 嵌入 + 安全 postMessage 桥；Phase B 资产/告警/站房双向联动；Phase C 供应商 API 代理骨架；Phase D 编辑端 iframe + SSO/RBAC 骨架。**所有远程供应商联调默认关闭，需人工提供真实凭证并批准后才开启。** 详见 `SHANHAIJING_VENDOR_INTEGRATION_DEV.md`。
 
 ### 11.1 配置来源 (凭证只走环境变量)
 
@@ -272,4 +277,38 @@ Phase A 只做「山海鲸运行端 iframe 嵌入 + 安全 postMessage 桥 + 后
 - 启用并配置 `runtimeUrl`：点击 vendor-runtime 模块中区加载 iframe；加载失败显示明确错误，不白屏。
 - 收到 `assetSelected / alarmSelected / stationSelected` 等入站消息：写入审计接口并派发 `vendor:*` 自定义事件。
 - 生产 `targetOrigin` 不允许为 `*`。
+
+### 11.5 Phase B：资产/告警/站房双向联动
+
+- 数据表：`vendor_projects` / `vendor_asset_bindings` / `vendor_message_audit`（独立幂等迁移 `db/migrations/vendor-shanhaijing.sql`，启动时由 `ensureVendorSchema()` 应用，不改动 `init.sql` 已有表）。
+- 后端接口（本地映射管理，不调真实供应商 API）：
+  - `GET/POST/PUT/DELETE /api/vendor/shanhaijing/bindings[?siteCode=&assetCode=]` —— 写操作需 OPERATOR+（`WRITE_RULES` 守卫）；校验 `siteCode/assetCode/vendorElementId`。
+  - `GET /api/vendor/shanhaijing/projects`、`POST /api/vendor/shanhaijing/projects/local` —— 本地项目登记。
+- 前端：`vendor-bridge.js` 出站 `locateAsset/openStation/switchSite`；`platform-shell.vendorBridge` 解析绑定后发送；`main.js` 把 `vendor:asset-selected → objectStatusPanel`、`vendor:alarm-selected → alarmPanel.refresh`、`vendor:station-selected → 站房入口(预留)`。
+- 未建立映射时 `vendorBridge.locateAsset` 返回 `{sent:false, reason:'no-binding'}`，不报错。
+
+### 11.6 Phase C：供应商 API 代理与项目管理 (默认 501)
+
+- 接口（均 admin/studio，feature flag 默认关闭）：
+  - `POST /api/vendor/shanhaijing/auth/token`、`GET/POST /api/vendor/shanhaijing/remote-projects`、`POST /api/vendor/shanhaijing/remote-projects/copy`。
+- 启用条件（全部满足才发起真实调用，否则 501）：`SHANHAIJING_PROJECT_PROXY_ENABLED=1` **且** `SHANHAIJING_ALLOW_REMOTE_CALLS=1`（人工批准）**且** `API_BASE_URL + TOKEN/USERNAME+PASSWORD` 已配置。
+- token 缓存只在服务端内存（`SHANHAIJING_TOKEN_CACHE_TTL_SECONDS`），**永不下发浏览器**；所有远程请求带超时 + baseUrl origin 校验。
+- readiness 新增字段（见 §2）：`shanhaijingApiConfigured / shanhaijingProjectProxyEnabled / shanhaijingTokenMode / shanhaijingRemoteApiSafe`。
+
+### 11.7 Phase D：编辑端嵌入与 SSO/RBAC 骨架
+
+- 前端：`PAGE_REGISTRY` 支持 `vendor-editor` 模式（默认不启用，菜单仅 ADMIN/SUPER_ADMIN 可见）；`vendor-iframe.renderVendorEditor` 严格门禁——需 `editorEnabled + editorUrl + editorOrigin + admin/studio 角色`，任一缺失显示 disabled/forbidden 空态；编辑端 sandbox 更严（无 popups/forms）。
+- 后端：
+  - `GET /api/vendor/shanhaijing/editor-config` —— 仅 admin/studio 返回 `editorUrl/editorOrigin/featureFlags/ssoMode`，不含凭证。
+  - `GET /api/vendor/shanhaijing/sso/metadata` —— stub，未配置返回 `configured:false` + 说明。
+  - `POST /api/vendor/shanhaijing/sso/assertion` —— stub 返回 501，**不生成任何假 SAML / 假登录态**，待人工提供 IdP 证书/Entry Point/Issuer 后接入。
+- SSO：真实 SAML 证书（`SHANHAIJING_SSO_CERT`）只走环境变量，**绝不写入仓库**；metadata 仅暴露公开 issuer/entryPoint。
+
+### 11.8 需人工提供的供应商信息 (阻塞真实联调)
+
+- 已发布运行端 / 编辑端 URL 与 origin（`RUNTIME_URL/ORIGIN`、`EDITOR_URL/ORIGIN`）。
+- 供应商服务端 API `base_url` + 账号/密码或 token（仅写 `.env`）。
+- 正式 postMessage action 列表与 payload schema、elementUID 稳定性确认。
+- SAML IdP Issuer / Entry Point / 公钥证书（仅写 `SHANHAIJING_SSO_*` 环境变量）。
+- 授权与商务确认后，方置 `SHANHAIJING_PROJECT_PROXY_ENABLED=1` 与 `SHANHAIJING_ALLOW_REMOTE_CALLS=1`。
 
