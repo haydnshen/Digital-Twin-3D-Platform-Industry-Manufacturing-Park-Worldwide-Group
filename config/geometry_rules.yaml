@@ -1,0 +1,29 @@
+# geometry_rules.yaml — 单位/尺寸自检/图框分割/坐标规则
+# Phase 0.5 用。锁定用户决策 (PIPELINE_BRIEF.md Q1, 2026-06)。
+version: 0.1
+
+# ── 单位自检 (§4.3) ──────────────────────────────────────────────
+# $INSUNITS=0 的文件(建筑/结构/暖通)单位未指定,用已知尺寸锁定。
+unit_self_check:
+  known_dimensions:
+    - name: 轴跨 (主厂房)
+      expected_mm: [7200, 8000]     # 两种跨距 (用户提供)
+      source: 用户确认 2026-06-23
+  method:
+    - 从轴网(AXIS / grid 线)实测相邻跨距
+    - 与 expected_mm 比对, 推算 unit_scale (实测/期望)
+    - 偏差>3% 或单位比例非 {1, 0.001, 1000} → 进 review_queue (§3.5)
+
+# ── 图框分割 (§3.1 / Phase 0.5) ─────────────────────────────────
+frame_split:
+  # 优先级: 标题块 XREF 插入点 > 图框图层名 > 大矩形 > 标题栏文字
+  heuristics: [xref_title_block, layer_name, large_rectangle, title_text]
+  note: |
+    标题块 TK-A1 多为 XREF, 本地无图框块 → 图框分割必须 XREF 感知
+    (在解析 XREF 后, 用 TK-A1 的 INSERT 插入点作为各图框原点)
+  paper_sizes_mm: {A0: [1189,841], A1: [841,594], A2: [594,420], A3: [420,297], A4: [297,210]}
+
+# ── 坐标精度 / 浮动原点 (§3.7) ──────────────────────────────────
+coordinates:
+  huge_coord_threshold_mm: 100000   # 超过疑似测量坐标/多图平铺
+  rebase: true                      # 导出前重基到项目局部原点, globalOffset 写 manifest

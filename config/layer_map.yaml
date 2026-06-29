@@ -1,0 +1,214 @@
+# layer_map.yaml — 图层 → 构件类映射 (DRAFT, 待用户审核)
+# ============================================================================
+# 依据: reports/layer_catalog.md (Phase 0.5, 解析后 XREF 树内全部图层×实体类型实测)
+# 命名规律: 天正 — A-(建筑) / S-(结构) / EL_,E_(电力) / L_(照明) 前缀 + 中文后缀
+# 决策2 (默认): 本文件由我按天正规律起草, 待用户审核确认后再用于批处理。
+#
+# 匹配约定 (pipeline 须遵守):
+#   1. name_norm = re.sub(r'^.*\$0\$', '', layer)   # 去 XREF 前缀
+#      例: 'XR-1000$0$S-AXIS-EQ'  ->  'S-AXIS-EQ'
+#   2. 对 name_norm 顺序匹配 rules; 先命中先用 (顺序敏感)。
+#   3. regex 大小写不敏感。
+#   4. 未命中任何 rule -> 进 review_queue (§3.5)。
+# ============================================================================
+
+version: 0.1
+status: draft
+normalize:
+  strip_xref_prefix: '^.*\$0\$'   # 嵌套 XREF 图层前缀 (ezdxf 用 $0$ 连接)
+
+# handle 取值:
+#   extrude_wall    闭合/双线轮廓 -> 2.5D 拉伸墙体 (主几何)
+#   extrude_column  小块闭合/填充 -> 立柱, 按层高拉伸 (实例化候选)
+#   instantiate     设备/块 -> 实例库+变换, 保留逐实例 tag (§3.6)
+#   mark_opening    门窗洞口 -> 标记, 后续在墙体减洞 (不单独成体)
+#   mark_substructure 桩/承台/梁/板 -> 标记位 (地下/楼盖内, 可选成体)
+#   mark_line       中心线类(管/线/桥架) -> 标记, 不成体量
+#   semantic_only   标注/标高/文字/图框/填充 -> 语义来源/分割依据, 不成几何
+#   ignore          辅助线/Defpoints 等
+rules:
+
+  # ── 轴网 (单位自检 + 坐标基准真源) ─────────────────────────────
+  - class: axis_grid
+    discipline: all
+    match: '^(AXIS|S-AXIS)'
+    sub: ['AXIS', 'AXIS_DIM', 'AXIS_NUM', 'AXIS_TEXT', 'S-AXIS', 'S-AXIS-EQ']
+    handle: semantic_only
+    note: 轴网线/轴号/轴标注, 不成体量; 跨距用于单位自检 (§4.3)
+    confidence: high
+
+  # ── 墙体 (白模主几何) ──────────────────────────────────────────
+  - class: wall
+    discipline: architecture
+    match: '(^WALL$|^wall-I$|金属壁板|石膏板|A-Clas-Wall)'
+    sub: ['WALL', 'wall-I', '金属壁板', '石膏板', 'A-Clas-Wall', 'A-Clas-Wall-Spcl']
+    handle: extrude_wall
+    note: 双线/闭合轮廓拉伸; wall-hatch 归 hatch; proxy(A-Clas-Wall)需解码
+    confidence: high
+
+  # ── 门窗 (洞口) ───────────────────────────────────────────────
+  - class: door_window
+    discipline: architecture
+    match: '(WIN|门|窗|CHUANG)'
+    sub: ['A-WIN_门窗_A', 'WINDOW', 'WINDOW_TEXT']
+    handle: mark_opening
+    confidence: high
+
+  # ── 柱 ────────────────────────────────────────────────────────
+  - class: column
+    discipline: structure
+    match: '(COLU|COLUMN|^COL$|柱子|柱填充)'
+    sub: ['S-COLU', 'S-COLU_HATCH', 'A-COLU_柱填充_A', 's-colu-base', '柱子', 'COLUMN', 'COL']
+    handle: extrude_column
+    note: 闭合矩形/填充; COL 多为 INSERT(整柱块), 实例化
+    confidence: high
+
+  # ── 桩 ────────────────────────────────────────────────────────
+  - class: pile
+    discipline: structure
+    match: '(PILE|PLIE|桩)'
+    sub: ['P1-PILE', 'S-PLIE']          # 注: 自动归类把 S-PLIE 漏进 other, 已修正
+    handle: mark_substructure
+    note: 桩位圆点/符号, 地下标记位
+    confidence: high
+
+  # ── 承台 ──────────────────────────────────────────────────────
+  - class: pile_cap
+    discipline: structure
+    match: '(PCAP|P1-CAP|承台)'
+    sub: ['P1-CAP', 'S-PCAP']
+    handle: mark_substructure
+    confidence: high
+
+  # ── 梁 / 板 ───────────────────────────────────────────────────
+  - class: beam
+    discipline: structure
+    match: '(BEAM|梁)'
+    sub: ['S-BEAM_SE', 'S-BEAM_CON']
+    handle: mark_substructure
+    confidence: medium
+  - class: slab
+    discipline: structure
+    match: '(SLAB|FLOOR_REIN|FLOOR_UP_REIN)'
+    sub: ['S-SLAB', 'FLOOR_REIN', 'FLOOR_UP_REIN']
+    handle: mark_substructure
+    confidence: medium
+
+  # ── 标注 (尺寸自检真源) ── 须在 equipment 之前, 因 P-EQU-DIM 含 EQU ──
+  - class: dimension
+    discipline: all
+    match: '(DIM|标注)'
+    sub: ['A-DIM_标注_A', 'dim', 'DIM_ELEV', 'DIM_LEAD', 'DIM_SYMB', 'PUB_DIM', 'P-EQU-DIM', 'A-PUB_DIM']
+    handle: semantic_only
+    note: 标注值 -> 尺寸自检 (§4.3); P-EQU-DIM 是设备定位标注, 非设备
+    confidence: high
+
+  # ── 设备 (实例化, 保留逐实例 tag) ──────────────────────────────
+  - class: equipment
+    discipline: all
+    match: '(EQUIP|P-EQU|EQPT|Lab Equipment|EMERG_LUMI|CP_Main_Equipment)'
+    sub: ['EQUIP', 'EL_EQPT', 'EL_S_EQPT', 'L_S_EQPT', 'P-EQU', 'P-EQU-FUTURE', 'Lab Equipment', 'EL_EMERG_LUMI']
+    handle: instantiate
+    note: 设备块/基础; 必须保留逐实例可寻址 (§3.6); 应急灯按灯具实例
+    confidence: high
+
+  # ── 标高 ──────────────────────────────────────────────────────
+  - class: elevation
+    discipline: all
+    match: '(标高|A-SYMB_标高)'
+    sub: ['A-SYMB_标高_A']
+    handle: semantic_only
+    note: 楼层标高参考 (主源仍用 floor_map.yaml 用户给定)
+    confidence: high
+
+  # ── 文字 / 图名 ───────────────────────────────────────────────
+  - class: text
+    discipline: all
+    match: '(TEXT|文字|NOTE|NAME|图名|房间名称|INDEX)'
+    sub: ['A-TEXT_通用文字_A', 'A-TEXT', '文字', 'PUB_TEXT', 'EL_S_NOTE_C', 'NAME', '房间名称']
+    handle: semantic_only
+    note: 语义/命名来源 (tag、房间名、设备名)
+    confidence: high
+
+  # ── 填充 ──────────────────────────────────────────────────────
+  - class: hatch
+    discipline: all
+    match: '(HATCH|填充)'
+    sub: ['HATCH', 'A-HATCH', 'PUB_HATCH', '填充', 'wall-hatch', 'H-Hatch']
+    handle: semantic_only
+    note: 材质/区域提示
+    confidence: medium
+
+  # ── 电气线路 / 桥架 / 接地 ────────────────────────────────────
+  - class: wire
+    discipline: electrical
+    match: '(WIRE)'
+    sub: ['L_S_WIRE', 'EL_S_WIRE', 'EL_WIRE']
+    handle: mark_line
+    confidence: high
+  - class: cable_tray
+    discipline: electrical
+    match: '(ETRAY|桥架)'
+    sub: ['EL_ETRAY']
+    handle: mark_line
+    confidence: medium
+  - class: grounding
+    discipline: electrical
+    match: '(GROUND|接地|防雷)'
+    sub: ['A_GROUND']
+    handle: mark_line
+    confidence: medium
+
+  # ── 屋面 ──────────────────────────────────────────────────────
+  - class: roof
+    discipline: architecture
+    match: '(ROOF|屋面|A_ROOF)'
+    sub: ['roof', 'A_ROOF']
+    handle: semantic_only
+    note: 屋面轮廓, 提示顶层顶面 (剖面三维特征, §0/§9 不得凭空补)
+    confidence: low
+
+  # ── 图框 / 标题栏 (图框分割依据) ──────────────────────────────
+  - class: title_frame
+    discipline: all
+    match: '(^FRAME|Frame A1|^TITLE$|Z-BT|Z-BOR|SD-TK|图框)'
+    sub: ['Frame A1', 'FRAME', 'TITLE', 'Z-BT-TC1', 'Z-BOR-4', 'SD-TK']
+    handle: semantic_only
+    note: 图框/标题栏, 多为 XREF(TK-A1); 用于图框分割
+    confidence: high
+
+  # ── 辅助线 / Defpoints ────────────────────────────────────────
+  - class: centerline
+    discipline: all
+    match: '(辅助线|DOTE|Defpoints)'
+    handle: ignore
+    confidence: high
+
+# ──────────────────────────────────────────────────────────────────
+# review: 自动归类不确定 / 需人工或几何规则复核 (→ review_queue)
+# ──────────────────────────────────────────────────────────────────
+review:
+  - layer: 'S-THIN'
+    entities: 849
+    guess: 结构细线(可能钢筋/详图线)
+    need: 几何规则判定是否成体
+  - layer: 'H_COND_FOUNDATION'
+    entities: 359
+    guess: 设备/冷凝器基础
+    need: 确认是否归 equipment/foundation
+  - layer: 'STEEL'
+    entities: 64
+    guess: 钢筋/型钢
+    need: 确认归类
+  - layer: 'TRANSPORT'
+    entities: 166
+    guess: 输送/传送带
+    need: 确认是否设备
+  - layer: '围堰|排水|ROAD|厂内道路|绿化'
+    guess: 室外总图/市政
+    need: 是否纳入白模范围
+  - layer: 'A_图名|A-FURNISH_T|A-SYMB_折断线及跑向_A'
+    guess: 图名/家具/折断线
+    need: 归 text/ignore
+  - numeric: ['0', '1', '3', '5', '6', '150']
+    note: 纯数字图层(疑似 ODA 转换残留/匿名), 实体多混杂, 须按几何+邻近图层判定, 默认进 review_queue

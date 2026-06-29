@@ -2,3 +2,8 @@ node_modules
 dist
 *.local
 .DS_Store
+
+# CAD 数字孪生静态底图(大生成物，由 twin_oop_slicer.py 产出)
+# 引擎源码 src/twin/AssetTwinEngine.js 仍入库；仅忽略切片数据。
+public/models/
+public/gis/

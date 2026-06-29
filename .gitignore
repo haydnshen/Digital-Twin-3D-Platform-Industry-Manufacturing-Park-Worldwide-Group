@@ -77,6 +77,15 @@ src/assets/
 # 网页归档 (mhtml 含 base64 资源,单文件易超 50MB,不入库)
 *.mhtml
 
+# --------------------------------------------------------------------
+# 5.5 第三方参考源码 / 流水线生成物 (Reference & Generated — 不入库)
+#   ref/      借鉴用的第三方 three-editor/cores 参考源码(已 vendoring 进 editor/)
+#   output/   CAD/DXF 切片流水线生成物(.glb/.png/.json，由 scripts/*.py 重建)
+#   reports/  生成式分析报告
+/ref/
+/output/
+/reports/
+
 # ====================================================================
 # 6. 生产密钥 / SSL 私钥 / Python 字节码 (Secrets, Keys & Bytecode)
 #    绝不入库：真实环境变量、私钥、字节码。公开证书 *.crt 保留可提交。

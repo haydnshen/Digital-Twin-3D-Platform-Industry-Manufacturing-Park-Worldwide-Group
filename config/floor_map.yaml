@@ -1,0 +1,16 @@
+# floor_map.yaml — 楼栋→楼层→标高→层高
+# 用户提供 (PIPELINE_BRIEF.md Q5, 2026-06)。2.5D 拉伸体量的真源,不靠自动读标高文字。
+version: 0.1
+
+buildings:
+  主厂房:                       # Main Plant Building, 图号前缀 DR-1000
+    code: DR-1000
+    floors:
+      - floor: GF               # Ground Floor / 一层 (ARCH-1101 / STRUCT-1005 / ELEC-2001 均为该层)
+        elevation_mm: 0         # ±0.000
+        roof_elevation_mm: 9000 # 屋面/檐口标高 9000mm = 9m (用户提供)
+        extrude_mm: 9000        # 2.5D 白模拉伸高度 (0→9m)
+        # 注: 假设为单层主厂房, 屋面标高=9m; 待与剖面图 DR-1070 / 结构屋面布置交叉验证(Phase 0.5 尺寸自检)
+
+# 待补: 水泵房水池(DR-2000)/ 门卫1(DR-3000)/ 门卫2(DR-4000)/ 自行车棚(DR-5000)/
+#        CIP化学品库(DR-6000)/ 废水池及鼓风机房(DR-7000) 等附属单体的楼层标高。
