@@ -23,8 +23,6 @@ const XLSX = require('xlsx');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { registerMockApi, initMockData, MOCK_PUBLIC_PREFIXES } = require('./mock-api');
-// 山海鲸供应商集成 (Phase A)：配置/公开接口/审计/readiness，凭证只走 env
-const vendorShj = require('./vendor-shanhaijing');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -87,6 +85,7 @@ app.use(express.json({ limit: '5mb' }));
 // 静态托管前端 (容器内 /app/public；本地开发回退 ../frontend)
 const frontendPath = process.env.FRONTEND_PATH || path.join(__dirname, 'public');
 const webDist = process.env.WEB_DIST || path.join(__dirname, '..', 'web', 'dist');
+const editorDist = process.env.EDITOR_DIST || path.join(__dirname, '..', 'editor', 'dist');
 const modelUploadRoot = path.resolve(process.env.MODEL_UPLOAD_ROOT || path.join(__dirname, 'storage', 'model-uploads'));
 
 // 导入模板仍由旧 frontend/templates 提供
@@ -100,6 +99,8 @@ app.use('/uploaded-models', express.static(modelUploadRoot, {
 // 根路径 / 直接托管新版前端(web/dist)；/twin 保留为兼容别名。旧版 frontend/ 已退役。
 app.use(express.static(webDist));
 app.use('/twin', express.static(webDist));
+// 自托管 three-editor (替换商业山海鲸)：静态托管 editor/dist 于 /editor，供平台同源 iframe 嵌入。
+app.use('/editor', express.static(editorDist));
 
 // ==========================================================================
 // PostgreSQL Pool
@@ -173,7 +174,7 @@ const OPS_UP = ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'];
 const DEMO_PUBLIC_SLOT_BINDING = process.env.DEMO_PUBLIC_SLOT_BINDING === '1';
 const PUBLIC_DEMO_GETS = process.env.PUBLIC_DEMO_GETS === '1'
     || (process.env.PUBLIC_DEMO_GETS !== '0' && process.env.NODE_ENV !== 'production');
-const ALWAYS_PUBLIC_GETS = new Set(['/geocode', '/readiness', '/sites/geo', '/site-search', '/vendor/shanhaijing/config']);
+const ALWAYS_PUBLIC_GETS = new Set(['/geocode', '/readiness', '/sites/geo', '/site-search']);
 const DEMO_PUBLIC_GET_PREFIXES = ['/assets/', '/topic-layers', '/stations', '/energy', '/model-versions', '/site-overview', '/inspection-routes', '/safety-fences', '/safety-permits', '/camera-assets', '/scada-adapters',
     '/spare-parts', '/alarm-rules', '/alarm-notifications', '/predictive-warnings',
     '/process-point-tags', '/trend-groups', '/operation-tickets', '/process-boards',
@@ -232,8 +233,6 @@ function validateProductionConfig() {
             errors.push(`${k} 未设置、为占位符或长度不足 12 位`);
         }
     });
-    // 供应商集成生产校验：仅在 SHANHAIJING_ENABLED=true 时触发 (默认关闭不阻塞)
-    errors.push(...vendorShj.validateProductionVendorConfig());
     if (errors.length) {
         console.error('\n[PROD] 生产环境配置校验失败，拒绝启动：');
         for (const e of errors) console.error('  - ' + e);
@@ -251,9 +250,6 @@ const WRITE_RULES = [
     { test: (m, p) => ['POST','PATCH','PUT','DELETE'].includes(m) && /^\/points(\/|$)/.test(p), roles: ADMIN_UP },
     { test: (m, p) => ['POST','PATCH','PUT','DELETE'].includes(m) && /^\/edge-gateways(\/|$)/.test(p), roles: ADMIN_UP },
     { test: (m, p) => ['POST','PATCH','PUT'].includes(m) && /^\/supplier-packages(\/|$)/.test(p), roles: ADMIN_UP },
-    // 供应商资产映射 / 本地项目登记写操作：OPERATOR 及以上 (Phase B)
-    { test: (m, p) => ['POST','PUT','DELETE'].includes(m) && /^\/vendor\/shanhaijing\/bindings(\/|$)/.test(p), roles: OPS_UP },
-    { test: (m, p) => m === 'POST' && /^\/vendor\/shanhaijing\/projects\/local/.test(p), roles: OPS_UP },
     { test: (m, p) => ['POST','PATCH','PUT'].includes(m) && /^\/(model-uploads|model-versions)(\/|$)/.test(p), roles: ADMIN_UP },
     { test: (m, p) => ['POST','PATCH','PUT','DELETE'].includes(m) && /^\/view-presets(\/|$)/.test(p), roles: ADMIN_UP },
     { test: (m, p) => ['POST','PATCH','PUT','DELETE'].includes(m) && /^\/scene-annotations(\/|$)/.test(p), roles: OPS_UP },
@@ -1523,6 +1519,7 @@ app.get('/api/readiness', wrap(async (req, res) => {
         checks.modelVersions = modelVersions.rows[0].n;
         checks.users = users.rows[0].n;
         checks.frontendDist = fs.existsSync(path.join(webDist, 'index.html'));
+        checks.editorDist = fs.existsSync(path.join(editorDist, 'index.html'));
         checks.templates = fs.existsSync(path.join(frontendPath, 'templates'));
         checks.jwtSecretConfigured = Boolean(process.env.JWT_SECRET) && process.env.JWT_SECRET.length >= 32;
         checks.jwtSecretStrong = checks.jwtSecretConfigured;
@@ -1535,8 +1532,6 @@ app.get('/api/readiness', wrap(async (req, res) => {
         checks.helmetCsp = process.env.HELMET_CSP === 'strict';
         checks.streamingUpload = true;
         checks.batchIngestor = batchIngestor.getMetrics();
-        // 供应商运行端配置状态 (仅展示，不纳入 ready 硬门槛；默认 disabled 不影响部署)
-        checks.vendor = vendorShj.getVendorReadiness();
     } catch (err) {
         checks.database = false;
         checks.error = err.message;
@@ -1565,13 +1560,6 @@ app.get('/api/readiness', wrap(async (req, res) => {
             : ['Run database init.sql.', 'Build frontend dist.', 'Import assets/topic bindings/telemetry or enable offline seed.', 'Set NODE_ENV=production for deployment so demo public GETs default closed.'],
     });
 }));
-
-// ==========================================================================
-// API · 山海鲸供应商运行端 (Phase A)
-//   GET  /api/vendor/shanhaijing/config        —— 公开运行端配置 (无凭证)
-//   POST /api/vendor/shanhaijing/message-audit —— iframe 关键消息审计 (需登录)
-// ==========================================================================
-vendorShj.registerVendorRoutes(app, { wrap, q });
 
 function modelFileAvailable(fileUri) {
     if (!fileUri) return false;
@@ -3067,9 +3055,6 @@ async function start() {
         process.exit(1);
     }
     await applySchema();
-    // 供应商集成表 (vendor_projects / vendor_asset_bindings / vendor_message_audit)
-    // 独立幂等迁移，失败不阻塞主服务 (绑定/审计接口会优雅回退日志)。
-    await vendorShj.ensureVendorSchema(q);
     await seedUsers();
     await ensureMqttUsers();
     await refreshThresholdCache();

@@ -34,7 +34,19 @@ export default defineConfig({
   server: { 
     host: true, 
     port: 5175,          // 🔥 锁死到 5175 端口，防止 Vite 再次飘到其他端口导致隧道对不上
-    allowedHosts: true  // 🔥 核心：解除 Vite 6 域名检查，彻底干掉 403 Forbidden 报错！
+    allowedHosts: true,  // 🔥 核心：解除 Vite 6 域名检查，彻底干掉 403 Forbidden 报错！
+    // 🔥 [TWIN-FUSION] iiit_nginx 容器已被 --remove-orphans 删除 → dev 期间由 Vite proxy
+    //    承担网关职责：把 /api /uploaded-models /ws 转发给 Docker 后端 (iiott_backend host:3000)。
+    //    没有 proxy，这些请求会被 Vite 当前端路由 → SPA fallback 返回 index.html → 满屏 JSON 解析错。
+    //    可用 BACKEND_URL / WS_URL 环境变量覆盖目标。
+    proxy: {
+      '/api': { target: process.env.BACKEND_URL || 'http://localhost:3000', changeOrigin: true },
+      '/uploaded-models': { target: process.env.BACKEND_URL || 'http://localhost:3000', changeOrigin: true },
+      '/ws': { target: process.env.WS_URL || 'ws://localhost:3000', ws: true, changeOrigin: true },
+      // 自托管 three-editor (替换商业山海鲸)：转发到编辑器自身 vite (默认 7070)。
+      // 开发时需同时运行：cd editor && npm start。
+      '/editor': { target: process.env.EDITOR_URL || 'http://localhost:7070', changeOrigin: true },
+    },
   },
   optimizeDeps: {
     // 留默认发现，避免误伤 three 的 webgpu/tsl 子路径导入；

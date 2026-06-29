@@ -86,17 +86,9 @@ Expected deployable demo status:
 - `helmetCsp`: true (recommended)
 - `streamingUpload`: true
 - `batchIngestor`: 含 `buffered`, `inserted`, `flushed`, `errors`
-- `vendor.shanhaijingEnabled`: 供应商运行端是否启用 (可选，默认 `false`，不影响 `ready`)
-- `vendor.shanhaijingRuntimeConfigured`: `runtimeUrl` 是否为有效 `http(s)` 地址
-- `vendor.shanhaijingAllowedOriginsConfigured`: `allowedOrigins` 是否非空
-- `vendor.shanhaijingUnsafeWildcardOrigin`: `allowedOrigins` 是否含 `*` (生产必须为 `false`)
-- `vendor.shanhaijingApiConfigured`: 是否配置了 `API_BASE_URL` + token/账号密码 (Phase C)
-- `vendor.shanhaijingProjectProxyEnabled`: 项目代理 feature flag 是否开启 (Phase C)
-- `vendor.shanhaijingTokenMode`: `server-side-cache` | `none` (token 永不下发浏览器)
-- `vendor.shanhaijingRemoteApiSafe`: 远程调用是否受控 (未批准或指向校验过的 origin)
-- `vendor.shanhaijingEditorConfigured`: 编辑端 `editorEnabled + editorUrl + editorOrigin` 是否齐备 (Phase D)
+- `editorDist`: 自托管 three-editor 构建产物是否就位 (`editor/dist/index.html`，由后端 `EDITOR_DIST` 静态托管于 `/editor`)。可选字段，缺失仅影响 13 个业务模块的三维运行端嵌入（回退 layout 骨架），不影响 `ready` 硬门槛。
 
-供应商配置字段仅展示，不纳入 `ready` 硬门槛：默认 `SHANHAIJING_ENABLED=0` 时整模块关闭，平台回退原生 Three.js / layout 骨架，部署不受影响。
+> 三维编辑/运行端已由商业山海鲸全量替换为自托管开源 three-editor（同源 iframe，无 SaaS / 无凭证 / 无环境变量）。详见 `THREE_EDITOR_INTEGRATION.md`。原 `vendor.shanhaijing*` readiness 字段与 `SHANHAIJING_*` 环境变量已移除。
 
 `jwtSecretStrong=false`, `corsNotWildcard=false`, `publicDemoOff=false`, or `demoSlotBindingOff=false` are acceptable only for local development and will make `/api/readiness` return `ready=false` in production.
 
@@ -249,9 +241,13 @@ Prometheus 抓取 `/metrics`、`/healthz`，Alertmanager 可按需接入企业�
 - `/api/model-uploads` 已改为流式磁盘上传 + 可选 S3/MinIO，大文件场景建议对象存储。
 - 平台模块卡片目前绑定最常用的能源/告警/工单/设备/审计/网关数据，其余工艺/水质/药剂/视频/安全/巡检模块仍需业务定制。
 
-## 11. 供应商集成 (山海鲸 · Phase A/B/C/D)
+## 11. 三维编辑/运行端 (自托管开源 three-editor)
 
-Phase A 运行端 iframe 嵌入 + 安全 postMessage 桥；Phase B 资产/告警/站房双向联动；Phase C 供应商 API 代理骨架；Phase D 编辑端 iframe + SSO/RBAC 骨架。**所有远程供应商联调默认关闭，需人工提供真实凭证并批准后才开启。** 详见 `SHANHAIJING_VENDOR_INTEGRATION_DEV.md`。
+商业「山海鲸」供应商集成（Phase A–D：iframe 运行端、postMessage 桥、API 代理、SSO）已**全量移除并替换**为自托管开源 `three-editor`：同源 iframe 嵌入、无 SaaS、无凭证、无 `SHANHAIJING_*` 环境变量。构建/托管/双向联动桥/验收详见 `THREE_EDITOR_INTEGRATION.md`。
+
+要点：编辑器源码 vendoring 于仓库根 `editor/`（`cd editor && npm run build` → `editor/dist/`）；后端 `app.use('/editor', express.static(EDITOR_DIST))`，生产 nginx `location ^~ /editor/`，开发 `web` vite proxy `/editor`→7070；运行端 `/editor/?preview=1`、编辑端 `/editor/#/editor`；双向联动走 `editor/src/host-bridge.js` 同源 postMessage（资产身份用 `assetCode`，取代 `vendorElementId`）；原生 `twin-3d` 不受影响。
+
+> ⚠️ 下文 §11.1–§11.8 为**已废弃**的山海鲸历史细节（涉及的 `SHANHAIJING_*` 环境变量、`/api/vendor/shanhaijing/*` 路由、`vendor_*` 数据表均已删除），仅作迁移溯源保留，不再适用。
 
 ### 11.1 配置来源 (凭证只走环境变量)
 

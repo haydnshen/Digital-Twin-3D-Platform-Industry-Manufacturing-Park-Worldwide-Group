@@ -2,7 +2,6 @@ import { PAGE_REGISTRY, PLATFORM_MENU, ROLE_DEFAULT_PAGE, ROLE_DENSITY } from '.
 import { renderPlatformLayout } from './layout-renderer.js';
 import { renderVendorRuntime, renderVendorEditor } from './vendor-iframe.js';
 import { locateAsset, openStation, switchSite } from './vendor-bridge.js';
-import { fetchVendorBindings } from '../data/data-client.js';
 
 export function initPlatformShell({ onNavigate, context = {} } = {}) {
   const nav = document.getElementById('platform-module-nav');
@@ -78,20 +77,11 @@ export function initPlatformShell({ onNavigate, context = {} } = {}) {
   const vendorBridge = {
     isReady: () => !!vendorSend,
     async locateAsset({ assetCode, siteCode } = {}) {
+      // 自托管 three-editor：对象直接以 assetCode 为名 / userData.assetCode，无需绑定表。
       if (!vendorSend) return { sent: false, reason: 'no-active-vendor-runtime' };
-      let binding = null;
-      try {
-        const r = await fetchVendorBindings({ siteCode: siteCode || '', assetCode: assetCode || '' });
-        binding = (r.items || [])[0] || null;
-      } catch { binding = null; }
-      if (!binding) return { sent: false, reason: 'no-binding' };
-      const sent = locateAsset(vendorSend, {
-        assetCode,
-        siteCode: binding.site_code || siteCode,
-        vendorElementId: binding.vendor_element_id,
-        vendorProjectId: binding.vendor_project_id,
-      });
-      return { sent, reason: sent ? 'sent' : 'rejected', binding };
+      if (!assetCode) return { sent: false, reason: 'no-assetCode' };
+      const sent = locateAsset(vendorSend, { assetCode, siteCode: siteCode || '' });
+      return { sent, reason: sent ? 'sent' : 'rejected' };
     },
     openStation({ stationCode, assetCode, siteCode, vendorElementId } = {}) {
       if (!vendorSend) return { sent: false, reason: 'no-active-vendor-runtime' };

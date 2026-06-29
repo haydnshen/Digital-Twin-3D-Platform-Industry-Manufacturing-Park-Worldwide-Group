@@ -7,135 +7,45 @@ export function apiBase() {
   return location.port === '5174' ? `${location.protocol}//${location.hostname}:3000` : '';
 }
 
-// 供应商运行端公开配置 (后端不返回任何凭证)。失败时回退 disabled 空态，不抛错。
-export async function fetchVendorConfig() {
-  try {
-    const res = await fetch(`${apiBase()}/api/vendor/shanhaijing/config`, { headers: authHeaders() });
-    if (!res.ok) return disabledVendorConfig(`HTTP ${res.status}`);
-    const data = await res.json();
-    return normalizeVendorConfig(data);
-  } catch (err) {
-    return disabledVendorConfig(err?.message || 'network');
-  }
-}
+// ==========================================================================
+// 三维编辑/运行端配置 (自托管开源 three-editor，已替换商业山海鲸)
+// --------------------------------------------------------------------------
+// 编辑器构建产物 editor/dist/ 由 nginx(生产) / web vite proxy(开发) 在 /editor/ 下托管，
+// 平台以同源 iframe 嵌入。配置为静态本地值 —— 无后端、无凭证、无 SaaS、无环境变量。
+// 运行端(业务模块) 用 ?preview=1 隐藏编辑器工具栏，仅留三维运行视图；
+// 编辑端(vendor-editor 页) 用完整编辑器 UI (/editor/#/editor)。
+// ==========================================================================
+const EDITOR_ORIGIN = typeof location !== 'undefined' ? location.origin : '';
+const EDITOR_RUNTIME_URL = '/editor/?preview=1';
+const EDITOR_EDITOR_URL = '/editor/#/editor';
 
-export function disabledVendorConfig(reason = 'unavailable') {
+// 运行端公开配置(静态)。与平台同源 → runtimeOrigin/allowedOrigins 用 location.origin。
+export async function fetchVendorConfig() {
   return {
-    vendor: 'shanhaijing',
-    enabled: false,
-    runtimeUrl: '',
-    runtimeOrigin: '',
-    editorEnabled: false,
-    editorUrl: '',
-    editorOrigin: '',
-    allowedOrigins: [],
+    vendor: 'three-editor',
+    enabled: true,
+    runtimeUrl: EDITOR_RUNTIME_URL,
+    runtimeOrigin: EDITOR_ORIGIN,
+    editorEnabled: true,
+    editorUrl: EDITOR_EDITOR_URL,
+    editorOrigin: EDITOR_ORIGIN,
+    allowedOrigins: [EDITOR_ORIGIN],
     visitorMode: true,
     ssoMode: 'none',
     ssoEnabled: false,
     projectId: '',
-    featureFlags: { embedRuntime: false, embedEditor: false, useVendorDataManager: false, useVendorReports: false },
-    __error: reason,
+    featureFlags: { embedRuntime: true, embedEditor: true, useVendorDataManager: false, useVendorReports: false },
   };
 }
 
-export function normalizeVendorConfig(data = {}) {
-  return {
-    vendor: data.vendor || 'shanhaijing',
-    enabled: data.enabled === true,
-    runtimeUrl: typeof data.runtimeUrl === 'string' ? data.runtimeUrl : '',
-    runtimeOrigin: typeof data.runtimeOrigin === 'string' ? data.runtimeOrigin : '',
-    editorEnabled: data.editorEnabled === true,
-    editorUrl: typeof data.editorUrl === 'string' ? data.editorUrl : '',
-    editorOrigin: typeof data.editorOrigin === 'string' ? data.editorOrigin : '',
-    allowedOrigins: Array.isArray(data.allowedOrigins) ? data.allowedOrigins.filter(Boolean) : [],
-    visitorMode: data.visitorMode !== false,
-    ssoMode: data.ssoMode || 'none',
-    ssoEnabled: data.ssoEnabled === true,
-    projectId: data.projectId || '',
-    featureFlags: {
-      embedRuntime: data.featureFlags?.embedRuntime !== false,
-      embedEditor: data.featureFlags?.embedEditor === true,
-      useVendorDataManager: data.featureFlags?.useVendorDataManager === true,
-      useVendorReports: data.featureFlags?.useVendorReports !== false,
-    },
-  };
-}
-
-// --- Phase B: 本地资产映射 / 项目登记 (写操作需 OPERATOR+，由后端 RBAC 守卫) ---
-export async function fetchVendorBindings({ siteCode = '', assetCode = '', vendorElementId = '' } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  if (assetCode) params.set('assetCode', assetCode);
-  if (vendorElementId) params.set('vendorElementId', vendorElementId);
-  const qs = params.toString();
-  const res = await fetch(`${apiBase()}/api/vendor/shanhaijing/bindings${qs ? `?${qs}` : ''}`, { headers: authHeaders() });
-  if (!res.ok) return { items: [], total: 0, error: `HTTP ${res.status}` };
-  return res.json();
-}
-
-export async function saveVendorBinding(binding) {
-  const res = await fetch(`${apiBase()}/api/vendor/shanhaijing/bindings`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...authHeaders() },
-    body: JSON.stringify(binding),
-  });
-  return resJson(res);
-}
-
-export async function updateVendorBinding(id, binding) {
-  const res = await fetch(`${apiBase()}/api/vendor/shanhaijing/bindings/${encodeURIComponent(id)}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...authHeaders() },
-    body: JSON.stringify(binding),
-  });
-  return resJson(res);
-}
-
-export async function deleteVendorBinding(id) {
-  const res = await fetch(`${apiBase()}/api/vendor/shanhaijing/bindings/${encodeURIComponent(id)}`, {
-    method: 'DELETE',
-    headers: authHeaders(),
-  });
-  return resJson(res);
-}
-
-export async function fetchVendorProjects({ siteCode = '' } = {}) {
-  const qs = siteCode ? `?siteCode=${encodeURIComponent(siteCode)}` : '';
-  const res = await fetch(`${apiBase()}/api/vendor/shanhaijing/projects${qs}`, { headers: authHeaders() });
-  if (!res.ok) return { items: [], total: 0, error: `HTTP ${res.status}` };
-  return res.json();
-}
-
-export async function createVendorProjectLocal(payload) {
-  const res = await fetch(`${apiBase()}/api/vendor/shanhaijing/projects/local`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...authHeaders() },
-    body: JSON.stringify(payload),
-  });
-  return resJson(res);
-}
-
-// --- Phase D: 编辑端配置 (admin/studio) / SSO 元数据 ---
+// 编辑端配置(静态)。同源；无 __forbidden → 任何登录用户均可嵌(如需收紧可在平台壳加角色门禁)。
 export async function fetchVendorEditorConfig() {
-  try {
-    const res = await fetch(`${apiBase()}/api/vendor/shanhaijing/editor-config`, { headers: authHeaders() });
-    if (res.status === 403) return { __forbidden: true };
-    if (res.status === 401) return { __forbidden: true, __reason: '需要登录' };
-    if (!res.ok) return { enabled: false, __error: `HTTP ${res.status}` };
-    return res.json();
-  } catch (err) {
-    return { enabled: false, __error: err?.message || 'network' };
-  }
-}
-
-export async function fetchVendorSsoMetadata() {
-  try {
-    const res = await fetch(`${apiBase()}/api/vendor/shanhaijing/sso/metadata`, { headers: authHeaders() });
-    if (!res.ok) return { configured: false, __error: `HTTP ${res.status}` };
-    return res.json();
-  } catch (err) {
-    return { configured: false, __error: err?.message || 'network' };
-  }
+  return {
+    enabled: true,
+    editorUrl: EDITOR_EDITOR_URL,
+    editorOrigin: EDITOR_ORIGIN,
+    allowedOrigins: [EDITOR_ORIGIN],
+  };
 }
 
 async function resJson(res) {

@@ -105,6 +105,7 @@ services:
       - HELMET_CSP=${HELMET_CSP}
       - DB_INIT_SQL=/app/db/init.sql
       - WEB_DIST=/app/web-dist
+      - EDITOR_DIST=/app/editor-dist
       - MODEL_UPLOAD_ROOT=${MODEL_UPLOAD_ROOT:-/app/storage/model-uploads}
       - MODEL_UPLOAD_LIMIT=${MODEL_UPLOAD_LIMIT:-209715200}
       # 可选对象存储
@@ -120,6 +121,7 @@ services:
       - ./frontend:/app/public:ro
       - ./db:/app/db:ro
       - ./web/dist:/app/web-dist:ro
+      - ./editor/dist:/app/editor-dist:ro
       - model-uploads:${MODEL_UPLOAD_ROOT:-/app/storage/model-uploads}
     depends_on:
       emqx:
@@ -169,6 +171,7 @@ services:
       - ./deployment/nginx-prod.conf:/etc/nginx/conf.d/default.conf:ro
       - ./deployment/ssl:/etc/nginx/ssl:ro
       - ./web/dist:/app/web-dist:ro
+      - ./editor/dist:/app/editor-dist:ro
       - ./frontend/templates:/app/public/templates:ro
     depends_on:
       backend:

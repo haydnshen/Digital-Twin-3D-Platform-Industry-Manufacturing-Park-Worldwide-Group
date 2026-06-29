@@ -1,20 +1,20 @@
 // ==========================================================================
-// 供应商 iframe 容器 (Phase A/B/D)
+// 三维编辑/运行端 iframe 容器 (自托管开源 three-editor，已替换商业山海鲸)
 // --------------------------------------------------------------------------
 // 运行端 renderVendorRuntime():
-//   1. 从 /api/vendor/shanhaijing/config 读取公开配置 (后端无凭证)。
-//   2. enabled=false 或 runtimeUrl 空 → "未启用"空态，返回 state='disabled' 让壳回退 layout。
+//   1. 读取静态本地配置 (data-client.js fetchVendorConfig，同源 /editor/，无后端/无凭证)。
+//   2. enabled=false 或 runtimeUrl 无效 → "未启用"空态，返回 state='disabled' 让壳回退 layout。
 //   3. 启用且有效 → sandbox iframe 嵌入 runtimeUrl + 安全桥；loading/error 状态。
 //
-// 编辑端 renderVendorEditor() (Phase D)：
-//   - 严格门禁：editorEnabled + editorUrl + editorOrigin + 当前用户 admin/studio，
+// 编辑端 renderVendorEditor()：
+//   - 门禁：editorEnabled + editorUrl + editorOrigin，
 //     任一不满足 → disabled/forbidden 空态，绝不嵌入。
 //   - 编辑端 sandbox 比运行端更严 (无 popups/forms/top-nav)。
 //
 // 原则：
 //   - 绝不影响 native Three.js 页面 (twin-3d 由平台壳单独处理)。
-//   - 绝不硬编码供应商 URL/origin，全部来自后端配置。
-//   - iframe 安全：sandbox 收紧 + postMessage 走 vendor-bridge 白名单。
+//   - 编辑器同源自托管 (URL/origin 固定为 location.origin + /editor/)，无外部 SaaS。
+//   - iframe 安全：sandbox 收紧 + postMessage 走 vendor-bridge 白名单 (与 editor/src/host-bridge.js 对接)。
 // ==========================================================================
 import { fetchVendorConfig, fetchVendorEditorConfig } from '../data/data-client.js';
 import { createVendorMessageListener, sendVendorMessage, postMessageAudit } from './vendor-bridge.js';
@@ -34,10 +34,15 @@ export async function loadVendorRuntimeConfig({ force = false } = {}) {
   return cachedConfig;
 }
 
+// 嵌入 URL 是否合法：同源自托管路径(/editor/...) 或 http(s) 绝对 URL。
+function isValidEmbedUrl(url) {
+  return typeof url === 'string' && (/^https?:\/\//i.test(url) || url.startsWith('/'));
+}
+
 // 运行端配置是否可用于嵌入。
 function isRuntimeUsable(config) {
   if (!config || !config.enabled) return false;
-  if (!config.runtimeUrl || !/^https?:\/\//i.test(config.runtimeUrl)) return false;
+  if (!isValidEmbedUrl(config.runtimeUrl)) return false;
   return true;
 }
 
@@ -71,7 +76,7 @@ export async function renderVendorRuntime(container, opts = {}) {
     allowedOrigins: config.allowedOrigins,
     page: opts.page,
     title: opts.page?.title || '供应商运行端',
-    subtitle: opts.page?.description || '山海鲸运行端嵌入',
+    subtitle: opts.page?.description || 'three-editor 运行端嵌入',
     tag: `${opts.page?.code || 'M??'} · 供应商运行端`,
     sandbox: 'allow-scripts allow-same-origin allow-popups allow-forms',
     context: opts.context,
@@ -106,7 +111,7 @@ export async function renderVendorEditor(container, opts = {}) {
   }
 
   // 严格门禁：必须 enabled + editorUrl + editorOrigin
-  if (!editor.enabled || !/^https?:\/\//i.test(editor.editorUrl || '') || !editor.editorOrigin) {
+  if (!editor.enabled || !isValidEmbedUrl(editor.editorUrl || '') || !editor.editorOrigin) {
     renderDisabled(root, '供应商编辑端未启用', editorDisabledHint(editor));
     return { state: 'disabled', cleanup: () => {} };
   }
@@ -117,7 +122,7 @@ export async function renderVendorEditor(container, opts = {}) {
     allowedOrigins: [editor.editorOrigin],
     page: opts.page,
     title: opts.page?.title || '供应商编辑端',
-    subtitle: '山海鲸编辑端嵌入 (admin/studio)',
+    subtitle: 'three-editor 编辑端嵌入',
     tag: `${opts.page?.code || 'M??'} · 供应商编辑端`,
     // 编辑端更严：去掉 popups/forms，禁止弹窗与表单提交逃逸
     sandbox: 'allow-scripts allow-same-origin',
@@ -255,20 +260,20 @@ function renderError(stage, title, hint) {
 }
 
 function disabledHint(config) {
-  if (!config) return '未读取到供应商配置。';
-  if (config.__error) return `配置接口不可用 (${config.__error})。`;
-  if (!config.enabled) return '运维侧未开启供应商运行端嵌入 (SHANHAIJING_ENABLED=0)。';
+  if (!config) return '未读取到三维编辑端配置。';
+  if (config.__error) return `配置不可用 (${config.__error})。`;
+  if (!config.enabled) return '三维编辑端嵌入未启用。';
   if (!config.runtimeUrl) return '已启用但运行端地址(runtimeUrl)未配置。';
-  return '运行端地址无效，请检查 SHANHAIJING_RUNTIME_URL。';
+  return '运行端地址无效，请检查 /editor/ 静态托管。';
 }
 
 function editorDisabledHint(editor) {
   if (!editor) return '未读取到编辑端配置。';
-  if (editor.__error) return `编辑端配置接口不可用 (${editor.__error})。`;
-  if (!editor.enabled) return '编辑端嵌入未启用 (SHANHAIJING_EDITOR_ENABLED=0)。';
+  if (editor.__error) return `编辑端配置不可用 (${editor.__error})。`;
+  if (!editor.enabled) return '编辑端嵌入未启用。';
   if (!editor.editorUrl) return '已启用但编辑端地址(editorUrl)未配置。';
   if (!editor.editorOrigin) return '已启用但 editorOrigin 未配置 (postMessage targetOrigin)。';
-  return '编辑端地址无效。';
+  return '编辑端地址无效，请检查 /editor/ 静态托管。';
 }
 
 // --- 工具 ---------------------------------------------------------------

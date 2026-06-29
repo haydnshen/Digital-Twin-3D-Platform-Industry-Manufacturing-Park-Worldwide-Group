@@ -15,11 +15,10 @@
 //   - 禁止用 "*" 作为 targetOrigin；allowedOrigins 中的 "*" 不被当作通配放行。
 //   - 只读取 payload 的已知字段，整包 payload 交给平台固定的 handlers，无注入面。
 // ==========================================================================
-import { apiBase } from '../data/data-client.js';
-import { authHeaders } from '../data/auth-client.js';
+// (apiBase/authHeaders 导入随山海鲸审计端点移除已不再需要)
 
 const PLATFORM_SOURCE = 'industrial-park-platform';
-const VENDOR_SOURCE = 'shanhaijing';
+const VENDOR_SOURCE = 'three-editor';
 
 // 出站 action 白名单：平台 → 供应商运行端
 export const OUTBOUND_ACTIONS = new Set([
@@ -196,16 +195,9 @@ export function createVendorMessageListener(config, handlers = {}) {
   };
 }
 
-// --- 审计：关键消息落库 (best-effort) -----------------------------------
-// direction: 'inbound' | 'outbound'；记录定位/选中/告警/站房/刷新等关键动作。
-export async function postMessageAudit({ direction, action, siteCode, assetCode, payload } = {}) {
-  try {
-    await fetch(`${apiBase()}/api/vendor/shanhaijing/message-audit`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify({ direction, action, siteCode, assetCode, payload }),
-    });
-  } catch {
-    /* 审计为 best-effort，失败不影响主流程 */
-  }
+// --- 审计：随山海鲸移除已下线 ------------------------------------------
+// 原落库端点 /api/vendor/shanhaijing/message-audit 已删除；保留 no-op 维持调用点签名，
+// 避免 vendor-iframe.js 的入站 handler 改动。如需恢复审计，可在此接自有日志/DB。
+export async function postMessageAudit() {
+  /* no-op: 山海鲸审计端点已随供应商模块移除 */
 }

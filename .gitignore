@@ -4,8 +4,6 @@
 .env
 .env.local
 .env.*.local
-# 山海鲸供应商本地配置 (可能含本地 URL/origin，凭证仍只走 .env)；example 文件保留入库
-config/vendor-shanhaijing.local.json
 .aider*
 .claude/
 .kimi/
@@ -23,6 +21,9 @@ node_modules/
 /dist
 /build
 /out
+# 自托管 three-editor 构建产物(不入库)；public/ 已由 §5 public/ 规则忽略，
+# 运行期必需的 draco 解码器/字体另行 force-add 入库。
+editor/dist/
 .npm
 .eslintcache
 .stylelintcache
