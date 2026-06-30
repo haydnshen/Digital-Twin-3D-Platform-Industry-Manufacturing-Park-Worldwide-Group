@@ -66,7 +66,18 @@ const forceWebGL = new URLSearchParams(location.search).has('webgl');
     if (s.includes('alarm')) return MOCK.alarm;
     return MOCK.kpi;
   };
-  const mockResp = (u) => new Response(JSON.stringify(shapeFor(u)), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  // 命中假数据时挂出可见角标 + 打 _demoFallback 标记，杜绝「真假数据不可辨」。
+  let demoBadge = null;
+  function flagDemo() {
+    if (!demoBadge) {
+      demoBadge = document.createElement('div');
+      demoBadge.textContent = '演示数据 · DEMO';
+      demoBadge.setAttribute('style', 'position:fixed;top:8px;right:8px;z-index:99999;background:#b45309;color:#fff;font:600 12px/1.4 system-ui,sans-serif;padding:4px 10px;border-radius:6px;box-shadow:0 2px 8px rgba(0,0,0,.35);pointer-events:none;letter-spacing:.3px');
+      (document.body || document.documentElement).appendChild(demoBadge);
+    }
+    demoBadge.style.display = 'block';
+  }
+  const mockResp = (u) => { flagDemo(); return new Response(JSON.stringify({ ...shapeFor(u), _demoFallback: true }), { status: 200, headers: { 'Content-Type': 'application/json' } }); };
   window.fetch = async function (input, init) {
     const url = typeof input === 'string' ? input : (input && input.url) || '';
     try {

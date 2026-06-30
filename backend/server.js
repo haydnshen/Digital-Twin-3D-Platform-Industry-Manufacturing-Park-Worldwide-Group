@@ -233,6 +233,12 @@ function validateProductionConfig() {
             errors.push(`${k} 未设置、为占位符或长度不足 12 位`);
         }
     });
+    // demo 设备密码：置空=跳过 demo 设备创建(合法, 生产推荐)；非空则须强随机(≥12 位)，
+    // 否则弱口令(如 device_2026)会被写入 EMQX 内置库成为有效 MQTT 凭证。
+    const _ddp = process.env.DEVICE_DEMO_PASSWORD;
+    if (_ddp && (_ddp === 'device_2026' || _ddp === '<MUST_SET_IN_PROD>' || _ddp === '<MUST_SET_IN_PROD_OR_EMPTY>' || _ddp.length < 12)) {
+        errors.push('DEVICE_DEMO_PASSWORD 若启用(非空)须为强随机值(≥12 位)；置空则跳过 demo 设备');
+    }
     if (errors.length) {
         console.error('\n[PROD] 生产环境配置校验失败，拒绝启动：');
         for (const e of errors) console.error('  - ' + e);

@@ -1,0 +1,79 @@
+# 客户上线就绪报告 (Customer Readiness)
+
+> 评估日期：2026-06-30　·　范围：仓库全量（web / backend / editor / edge / model-converter / deployment）
+> 结论一句话：**平台可启动，且具备可信演示形态**（100 栋程序化园区孪生 + 真实 JWT/RBAC/强制改密 + 真实 DB schema + 可用 MQTT→遥测→API 链路 + CSV 资产导入 + 自包含多阶段镜像），但**默认处于 demo 姿态**，并存在若干需现场补齐的内容/基础设施缺口。启动守卫 `validateProductionConfig()` 能对最危险的弱密钥/demo 默认值**fail-closed**，这是最大的积极面。
+
+---
+
+## A. 上线阻断项（必须处理，否则无法安全/有效上线）
+
+| # | 问题 | 证据 | 现场动作 |
+|---|------|------|---------|
+| **A2** | **模型转换器是 no-op 桩** — IFC/STEP/FBX 上传被「转换」成拷贝改名 `.glb`，加载必崩 | `model-converter/index.js`（`CONVERTER_COMMAND` 为空时仅 `fs.copyFile`）；`server.js` 模型上传置 `status:'TODO'` | 部署真实转换器并设 `CONVERTER_COMMAND`（IfcConvert / Blender 脚本，仓库未提供）；GLB 直传可用 |
+| **A3** | **自签证书 + 硬编码 `server_name=iiot.local`** | `deployment/nginx-prod.conf`（`server_name` 与证书路径）；`deployment/ssl/iiot.local.crt`（issuer==subject，自签） | 换真实域名 + Let's Encrypt 证书，改 `server_name` 与证书路径 |
+| **A4** | **默认 compose 暴露 5432/18083/8083 到 0.0.0.0** — README 快速起步用的就是这份不安全文件 | `docker-compose.yml`（postgres 5432 / emqx 18083·8083·1883 绑全接口）；prod compose 已收敛（仅 1883/8083） | 强制用 `-f docker-compose.prod.yml` 部署；若用 dev compose 须防火墙封这三个口 |
+
+> A2 是客户最可能踩的功能坑（上传 BIM 必崩），优先处理。
+
+---
+
+## B. 现场必配（客户/集成商必须提供的基础设施、密钥、数据）
+
+- **密钥/证书**：`JWT_SECRET`、`POSTGRES_PASSWORD`、`MQTT_PASSWORD`、`EMQX_DASHBOARD_PASSWORD`、`SEED_PASSWORD`、`GRAFANA_ADMIN_PASSWORD` 全部现场重新生成（`node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`）。注：`deployment/.env.production` 当前含真实值，但已被 `.gitignore` 忽略、未入库——若部署介质/服务器曾流转，视同泄露并轮换。
+- **遥测接入（核心数据通路）**：现场部署 Node-RED 边缘网关（见 `edge/EDGE_GATEWAY.md` + `store-and-forward/`），按 `factory/<site>/<asset>/telemetry` 向 EMQX 发数；设设备密码；`1883` 防火墙限源 IP。**这是能耗/告警/工单自动填充的唯一真实来源**——不接则这些面板全是 demo。
+- **资产台账**：真实资产/点位/站点/拓扑绑定走 CSV 导入 `POST /api/assets/import/csv`（模板在 `frontend/templates/*.csv`）。当前种子是虚构「仿真基地 / 苏州牛奶厂园区」（`db/init.sql`、`db/seed-synthetic.sql`）。
+- **3D 内容**：客户须提供 DXF/DWG 图纸（8 个专业），跑切片流水线重生成 `asset_tree_core.json`；或上传园区 GLB 并在 `index.html` 注入 `window.__EDITOR_RUNTIME_MODEL__` 启用编辑器运行端。**注意：现有园区数据是程序化生成的，源 DXF + 生成脚本 `twin_oop_slicer.py` 未入库，现场不可重生成**（`web/public/models/asset_tree_core.json` meta；全仓库无源文件）。
+- **视频**：真实 RTSP/HLS/萤石流地址（当前 `stream_url` 是 `demo.example.com` 占位，`db/init.sql` 种子）。
+
+---
+
+## C. 数据/内容缺口（能跑，但显示假/样本数据）
+
+- **60+ mock API 端点**（备件、工单、巡检、碳排放、化学库存、SSO provider 等）是**内存假数据且无对应 DB 表**（`backend/mock-api.js`，`registerMockApi` 无条件挂载）。客户用这些模块需逐个建表或对接源系统。
+- **前端「绝对防御级 Mock 拦截器」**（`web/src/main.js`）把遥测类失败请求**静默替换成 200 假数据**——已加可见「演示数据」角标 + `_demoFallback` 标记（见修复记录），但根治需对接真实数据源。
+- 能耗 / topic-layer 的 `demo-fallback`、站点总览程序化兜底、天气/人员/合规 `Math.random()`。
+- 告警**无种子**（`/api/alarms` 空列表，须等真实越限才生成）。
+- 园区/设备无真实 GLB（`AssetTwinEngine` 用 `BoxGeometry` 程序化占位）。
+
+---
+
+## D. 功能完成度
+
+- **18/19 个平台菜单是 `status:'skeleton'` 卡片骨架**，只有 `twin-3d` 是 native（`web/src/platform/platform-config.js`）。客户点 cockpit/alarms/workorder/video/energy 等都是占位网格，不是成品模块。
+- 视频/CCTV、AI 行为识别是占位。
+- topic-layer 电缆/管线/热网是 3 段固定 bbox 占位，非真实路由。
+- 站点迷你趋势图是快照占位，非历史时序。
+- 监控告警（`monitoring/alertmanager.yml`）是示例，未接企业微信/钉钉/飞书。
+- GIS/Cesium 仅在编辑器内、依赖外部瓦片+key，离线不可用（非核心）。
+
+---
+
+## E. 加固项（建议修）
+
+| 问题 | 动作 |
+|------|------|
+| `WS_BROADCAST_ALL=true` 把所有遥测广播给每个浏览器 | 改 `0`（按房间订阅） |
+| 限流被 `.env.production` 削到 ~1000（README 宣称 5/15min） | 恢复 `AUTH_RATE_LIMIT_MAX=5`、`RATE_LIMIT_MAX=100` |
+| `DEVICE_DEMO_PASSWORD=device_2026` 弱口令，原不在启动守卫检查范围 | 置空跳过 demo 设备，或改强随机；并补进守卫 |
+| Grafana 默认 `admin/admin` | 设 `GRAFANA_ADMIN_PASSWORD`（首启生效） |
+| MQTT `1883`/`8083` 在 prod 仍绑 0.0.0.0 | 限源 IP；不用 WS 就删 `8083` 映射 |
+
+---
+
+## ✅ 已验证真正可用的部分
+
+- **EMQX 仪表盘密码链路已正确接线**：`docker-compose.prod.yml` emqx 块已设 `EMQX_DASHBOARD__DEFAULT_PASSWORD=${EMQX_DASHBOARD_PASSWORD}`，后端守卫校验该值 ≥12 位 → prod 下 MQTT 用户（`backend_ingestor` + 设备）可正常自动创建。（初评曾误报此处缺失，复核实际已正确。）
+- 启动守卫 `validateProductionConfig()`（fail-closed，现含 `DEVICE_DEMO_PASSWORD` 强度检查）· 强制首次改密 + JWT + RBAC · MQTT→`telemetry_data`→API 真实链路 + EMQX 设备自动开户 · CSV/XLSX 资产导入（幂等单事务）· 自包含多阶段镜像（dist 镜像内构建）· `twin-3d` 原生页（程序化园区，可现场演示）· 模型上传 API + GLB 直传。
+
+---
+
+## 修复记录 (Fix Log)
+
+本报告产出后落盘的**代码层**修复（详见 git log）：
+
+- **E-守卫**：`validateProductionConfig()` 增加 `DEVICE_DEMO_PASSWORD` 强度检查（置空=跳过 demo 设备视为合法；非空且弱/占位则 fail-closed）。
+- **C-可见性**：前端 mock 拦截器在命中假数据时挂出可见「演示数据」角标，并在 payload 打 `_demoFallback` 标记，杜绝「真假数据不可辨」。
+- **`.env.example`**：补 `GRAFANA_ADMIN_PASSWORD=<MUST_SET_IN_PROD>`（原缺失，致 compose 回退 `admin/admin`）。
+- **`.env.production`**（gitignored 现场文件，不进 git）：安全开关就地修正——`WS_BROADCAST_ALL=0`、限流恢复 5/15min·100、`DEVICE_DEMO_PASSWORD` 置空（跳过 demo 设备）；改动需重启后端生效。
+
+> 仍需**现场/客户**处理：A2 转换器、A3 证书域名、A4 端口防火墙、B 全部（密钥/遥测/资产/3D 图纸/视频流）、C/D 的真实数据与功能补齐、E 中 Grafana 密码（首启设）与 1883 限源 IP。
