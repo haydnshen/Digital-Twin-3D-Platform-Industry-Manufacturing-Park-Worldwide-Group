@@ -268,6 +268,7 @@ const WRITE_RULES = [
     { test: (m, p) => m === 'PATCH' && /^\/alarms\//.test(p), roles: OPS_UP },
     { test: (m, p) => m === 'POST' && /^\/alarms\/.+\/workorder$/.test(p), roles: OPS_UP },
     { test: (m, p) => ['POST','PATCH','PUT'].includes(m) && /^\/workorders(\/|$)/.test(p), roles: OPS_UP },
+    { test: (m, p) => ['POST','PATCH','PUT','DELETE'].includes(m) && /^\/spare-parts(\/|$)/.test(p), roles: OPS_UP },
 ];
 
 // /api 总守卫：除登录外都需有效 JWT；命中写规则再按角色校验
@@ -2789,6 +2790,127 @@ app.post('/api/inspection-routes/:id/records', wrap(async (req, res) => {
 }));
 
 // ==========================================================================
+// API · 备件库存 (spare-parts) —— DB 化样板 (原 mock-api 子系统迁出)
+// 契约与原 mock 一致 (camelCase)；list 返回 {items,total,limit,offset}。
+// ==========================================================================
+const sparePartRow = (r) => r && ({
+    id: r.id, partCode: r.part_code, name: r.name, category: r.category,
+    quantity: r.quantity, unit: r.unit, reorderLevel: r.reorder_level,
+    location: r.location, status: r.status, siteCode: r.site_code,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+});
+const sparePartTxRow = (r) => r && ({
+    id: r.id, partId: r.part_id, type: r.type, quantity: r.quantity,
+    operator: r.operator, note: r.note, createdAt: r.created_at,
+});
+const SPARE_PART_FILTERS = [
+    ['partCode', 'part_code'], ['name', 'name'], ['category', 'category'],
+    ['status', 'status'], ['location', 'location'], ['siteCode', 'site_code'],
+];
+
+app.get('/api/spare-parts', wrap(async (req, res) => {
+    const { limit, offset } = getPagination(req, { defaultLimit: 20, maxLimit: 200 });
+    const where = []; const params = [];
+    for (const [qKey, col] of SPARE_PART_FILTERS) {
+        const val = req.query[qKey];
+        if (val !== undefined && String(val).trim()) {
+            params.push(`%${String(val).toLowerCase()}%`);
+            where.push(`LOWER(${col}) LIKE $${params.length}`);
+        }
+    }
+    let baseSql = 'SELECT * FROM spare_parts';
+    if (where.length) baseSql += ' WHERE ' + where.join(' AND ');
+    const sql = `${baseSql} ORDER BY created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
+    const [total, { rows }] = await Promise.all([countTotal(baseSql, params), q(sql, [...params, limit, offset])]);
+    res.json({ items: rows.map(sparePartRow), total, limit, offset });
+}));
+
+app.get('/api/spare-parts/:id', wrap(async (req, res) => {
+    const err = validateString(req.params.id, { required: true, max: 80, pattern: SAFE_ID_RE, label: 'id' });
+    if (err) return badRequest(res, err);
+    const { rows } = await q('SELECT * FROM spare_parts WHERE id=$1', [req.params.id]);
+    if (!rows[0]) return res.status(404).json({ error: 'not_found' });
+    res.json(sparePartRow(rows[0]));
+}));
+
+app.post('/api/spare-parts', wrap(async (req, res) => {
+    const b = req.body || {};
+    const err = validateString(b.name, { required: true, max: 200, label: 'name' })
+        || validateString(b.partCode, { max: 80, pattern: SAFE_CODE_RE, label: 'partCode' })
+        || validateString(b.category, { max: 60, label: 'category' })
+        || validateString(b.unit, { max: 20, label: 'unit' })
+        || validateString(b.location, { max: 120, label: 'location' })
+        || validateString(b.status, { max: 30, label: 'status' })
+        || validateString(b.siteCode, { max: 80, pattern: SAFE_CODE_RE, label: 'siteCode' });
+    if (err) return badRequest(res, err);
+    const id = genId('sp');
+    const qty = Number.isFinite(Number(b.quantity)) ? Number(b.quantity) : 0;
+    const reorder = Number.isFinite(Number(b.reorderLevel)) ? Number(b.reorderLevel) : 0;
+    const partCode = b.partCode || `PART-${id.split('-').pop()}`;
+    const { rows } = await q(`
+        INSERT INTO spare_parts (id, part_code, name, category, quantity, unit, reorder_level, location, status, site_code)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *
+    `, [id, partCode, b.name, b.category || null, qty, b.unit || null, reorder, b.location || null, b.status || 'normal', b.siteCode || null]);
+    res.status(201).json(sparePartRow(rows[0]));
+}));
+
+app.patch('/api/spare-parts/:id', wrap(async (req, res) => {
+    const err = validateString(req.params.id, { required: true, max: 80, pattern: SAFE_ID_RE, label: 'id' });
+    if (err) return badRequest(res, err);
+    const b = req.body || {};
+    const fields = []; const params = [];
+    const set = (col, val) => { params.push(val); fields.push(`${col}=$${params.length}`); };
+    if (b.name !== undefined) { const e = validateString(b.name, { required: true, max: 200, label: 'name' }); if (e) return badRequest(res, e); set('name', b.name); }
+    if (b.partCode !== undefined) set('part_code', b.partCode);
+    if (b.category !== undefined) set('category', b.category);
+    if (b.quantity !== undefined) set('quantity', Number.isFinite(Number(b.quantity)) ? Number(b.quantity) : 0);
+    if (b.unit !== undefined) set('unit', b.unit);
+    if (b.reorderLevel !== undefined) set('reorder_level', Number.isFinite(Number(b.reorderLevel)) ? Number(b.reorderLevel) : 0);
+    if (b.location !== undefined) set('location', b.location);
+    if (b.status !== undefined) set('status', b.status);
+    if (b.siteCode !== undefined) set('site_code', b.siteCode);
+    if (!fields.length) return badRequest(res, 'nothing_to_update');
+    params.push(req.params.id);
+    const { rows } = await q(`UPDATE spare_parts SET ${fields.join(', ')}, updated_at=NOW() WHERE id=$${params.length} RETURNING *`, params);
+    if (!rows[0]) return res.status(404).json({ error: 'not_found' });
+    res.json(sparePartRow(rows[0]));
+}));
+
+app.delete('/api/spare-parts/:id', wrap(async (req, res) => {
+    const err = validateString(req.params.id, { required: true, max: 80, pattern: SAFE_ID_RE, label: 'id' });
+    if (err) return badRequest(res, err);
+    const { rows } = await q('DELETE FROM spare_parts WHERE id=$1 RETURNING id', [req.params.id]);
+    if (!rows[0]) return res.status(404).json({ error: 'not_found' });
+    res.json({ ok: true }); // FK ON DELETE CASCADE 自动清理出入库流水
+}));
+
+app.get('/api/spare-parts/:id/transactions', wrap(async (req, res) => {
+    const err = validateString(req.params.id, { required: true, max: 80, pattern: SAFE_ID_RE, label: 'id' });
+    if (err) return badRequest(res, err);
+    const { limit, offset } = getPagination(req, { defaultLimit: 20, maxLimit: 200 });
+    const baseSql = 'SELECT * FROM spare_part_transactions WHERE part_id=$1';
+    const sql = `${baseSql} ORDER BY created_at DESC LIMIT $2 OFFSET $3`;
+    const [total, { rows }] = await Promise.all([countTotal(baseSql, [req.params.id]), q(sql, [req.params.id, limit, offset])]);
+    res.json({ items: rows.map(sparePartTxRow), total, limit, offset });
+}));
+
+app.post('/api/spare-parts/:id/transactions', wrap(async (req, res) => {
+    const err = validateString(req.params.id, { required: true, max: 80, pattern: SAFE_ID_RE, label: 'id' });
+    if (err) return badRequest(res, err);
+    const b = req.body || {};
+    const typeErr = validateString(b.type, { required: true, max: 20, pattern: SAFE_CODE_RE, label: 'type' });
+    if (typeErr) return badRequest(res, typeErr);
+    const part = (await q('SELECT id FROM spare_parts WHERE id=$1', [req.params.id])).rows[0];
+    if (!part) return res.status(404).json({ error: 'not_found' });
+    const qty = Number.isFinite(Number(b.quantity)) ? Number(b.quantity) : 0;
+    const { rows } = await q(`
+        INSERT INTO spare_part_transactions (id, part_id, type, quantity, operator, note)
+        VALUES ($1,$2,$3,$4,$5,$6) RETURNING *
+    `, [genId('spt'), req.params.id, b.type, qty, b.operator || req.user?.username || null, b.note || null]);
+    res.status(201).json(sparePartTxRow(rows[0]));
+}));
+
+// ==========================================================================
 // API · 安全与应急
 // ==========================================================================
 app.get('/api/safety-fences', wrap(async (req, res) => {
@@ -3045,7 +3167,14 @@ app.patch('/api/scene-annotations/:id', wrap(async (req, res) => {
     res.json(rows[0]);
 }));
 
-registerMockApi(app, { wrap, getPagination, badRequest, validateString, genId, SAFE_ID_RE });
+// mock-api (内存假数据) 仅在非生产 或 显式 ENABLE_MOCK_API=1 时挂载。
+// 生产默认关闭：未实现的 O&M 子系统应诚实 404，而非返回内存假数据冒充真实。
+if (process.env.NODE_ENV !== 'production' || process.env.ENABLE_MOCK_API === '1') {
+    registerMockApi(app, { wrap, getPagination, badRequest, validateString, genId, SAFE_ID_RE });
+    console.log(`[MOCK] mock-api 已挂载（${process.env.NODE_ENV === 'production' ? 'ENABLE_MOCK_API=1 强制开启' : '非生产环境'}）；未实现子系统返回 demo 数据。`);
+} else {
+    console.log('[MOCK] mock-api 已在生产环境禁用（默认）；未实现子系统将 404。如需开启设 ENABLE_MOCK_API=1。');
+}
 
 app.get('*', (req, res) => res.sendFile(path.join(webDist, 'index.html')));
 

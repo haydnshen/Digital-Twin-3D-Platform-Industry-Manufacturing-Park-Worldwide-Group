@@ -717,3 +717,47 @@ INSERT INTO big_screen_playlists (id, name, site_code, pages, is_default) VALUES
      '[{"pageId":"cockpit","durationSec":30},{"pageId":"energy","durationSec":20},{"pageId":"alarms","durationSec":20}]'::jsonb,
      TRUE)
 ON CONFLICT (id) DO NOTHING;
+
+-- ==========================================================================
+-- 备件库存 (spare-parts) —— 原 mock 子系统 DB 化样板 (真实 CRUD + 出入库流水)
+-- 对应 server.js /api/spare-parts；前端卡片契约不变 (camelCase 由端点映射)。
+-- ==========================================================================
+CREATE TABLE IF NOT EXISTS spare_parts (
+    id            TEXT PRIMARY KEY,
+    part_code     TEXT NOT NULL,
+    name          TEXT NOT NULL,
+    category      TEXT,
+    quantity      INTEGER NOT NULL DEFAULT 0,
+    unit          TEXT,
+    reorder_level INTEGER NOT NULL DEFAULT 0,
+    location      TEXT,
+    status        TEXT NOT NULL DEFAULT 'normal',
+    site_code     TEXT,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_spare_parts_site ON spare_parts(site_code);
+CREATE INDEX IF NOT EXISTS idx_spare_parts_code ON spare_parts(part_code);
+
+CREATE TABLE IF NOT EXISTS spare_part_transactions (
+    id          TEXT PRIMARY KEY,
+    part_id     TEXT NOT NULL REFERENCES spare_parts(id) ON DELETE CASCADE,
+    type        TEXT NOT NULL,        -- IN / OUT / ADJUST
+    quantity    INTEGER NOT NULL DEFAULT 0,
+    operator    TEXT,
+    note        TEXT,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_spt_part ON spare_part_transactions(part_id);
+
+-- 示例库存 (可删；客户经 /api/spare-parts 录入真实库存)
+INSERT INTO spare_parts (id, part_code, name, category, quantity, unit, reorder_level, location, status, site_code) VALUES
+    ('sp-sample-001', 'PART-0001', '轴承 6205',     'mechanical', 24, 'pc', 6,  'Warehouse-1-Shelf-1', 'normal',    'SITE-EAST-01'),
+    ('sp-sample-002', 'PART-0002', '接触器 LC1D32', 'electrical',  8, 'pc', 4,  'Warehouse-1-Shelf-2', 'low-stock', 'SITE-EAST-01'),
+    ('sp-sample-003', 'PART-0003', '密封圈 NBR50',  'consumable', 60, 'pc', 20, 'Warehouse-2-Shelf-1', 'normal',    'SITE-EAST-01')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO spare_part_transactions (id, part_id, type, quantity, operator, note) VALUES
+    ('spt-sample-001', 'sp-sample-001', 'IN',  10, 'system', '初始入库(示例)'),
+    ('spt-sample-002', 'sp-sample-001', 'OUT', 1, 'system', '领用(示例)')
+ON CONFLICT (id) DO NOTHING;

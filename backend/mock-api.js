@@ -13,8 +13,6 @@ const MOCK = {
     assetDocuments: [],
     assetValue: [],
     assetRfid: [],
-    spareParts: [],
-    sparePartTransactions: [],
     alarmRules: [],
     alarmNotifications: [],
     predictiveWarnings: [],
@@ -121,30 +119,7 @@ function initMockData(genId) {
         }));
     }
 
-    // 2. Spare parts
-    for (let i = 0; i < 18; i++) {
-        const partId = genId('sp');
-        MOCK.spareParts.push({
-            id: partId,
-            partCode: `PART-${String(i + 1).padStart(4, '0')}`,
-            name: `Spare part ${i + 1}`,
-            category: ['mechanical', 'electrical', 'pneumatic', 'consumable'][i % 4],
-            quantity: 5 + (i * 3) % 50,
-            unit: ['pc', 'set', 'kg', 'm'][i % 4],
-            reorderLevel: 3 + (i % 8),
-            location: `Warehouse-${(i % 3) + 1}-Shelf-${(i % 6) + 1}`,
-            status: ['normal', 'normal', 'low-stock', 'obsolete'][i % 4],
-            createdAt: isoDaysAgo(60 - i),
-            updatedAt: isoDaysAgo(i % 10),
-        });
-        MOCK.sparePartTransactions.push(item('spt', {
-            partId,
-            type: ['IN', 'OUT', 'ADJUST'][i % 3],
-            quantity: (i % 5) + 1,
-            operator: pick(USERS, i),
-            note: `Transaction #${i + 1}`,
-        }));
-    }
+    // 2. Spare parts —— 已 DB 化 (db/init.sql spare_parts 表 + server.js 真实端点)，跳过 mock 种子
 
     // 3. Alarm enrichment
     for (let i = 0; i < 16; i++) {
@@ -630,21 +605,7 @@ function registerMockApi(app, helpers) {
     assetSubresource('value', MOCK.assetValue, 'aval');
     assetSubresource('rfid', MOCK.assetRfid, 'arfid');
 
-    // 2. Spare parts
-    crud('/api/spare-parts', MOCK.spareParts, 'sp');
-    app.get('/api/spare-parts/:id/transactions', wrap(async (req, res) => {
-        const err = validateString(req.params.id, { required: true, max: 80, pattern: SAFE_ID_RE, label: 'id' });
-        if (err) return badRequest(res, err);
-        const items = MOCK.sparePartTransactions.filter((x) => x.partId === req.params.id);
-        const { limit, offset } = getPagination(req, { defaultLimit: 20, maxLimit: 200 });
-        res.json({ items: items.slice(offset, offset + limit), total: items.length, limit, offset });
-    }));
-    app.post('/api/spare-parts/:id/transactions', wrap(async (req, res) => {
-        const err = validateString(req.params.id, { required: true, max: 80, pattern: SAFE_ID_RE, label: 'id' });
-        if (err) return badRequest(res, err);
-        const body = { partId: req.params.id, ...(req.body || {}) };
-        res.status(201).json(mockCreate(MOCK.sparePartTransactions, 'spt', body));
-    }));
+    // 2. Spare parts —— 已 DB 化 (db/init.sql spare_parts 表 + server.js /api/spare-parts 真实端点)，不再走 mock
 
     // 3. Alarm enrichment
     crud('/api/alarm-rules', MOCK.alarmRules, 'ar');
