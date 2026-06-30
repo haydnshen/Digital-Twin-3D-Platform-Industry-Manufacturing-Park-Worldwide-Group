@@ -761,3 +761,53 @@ INSERT INTO spare_part_transactions (id, part_id, type, quantity, operator, note
     ('spt-sample-001', 'sp-sample-001', 'IN',  10, 'system', '初始入库(示例)'),
     ('spt-sample-002', 'sp-sample-001', 'OUT', 1, 'system', '领用(示例)')
 ON CONFLICT (id) DO NOTHING;
+
+-- ==========================================================================
+-- 巡检执行 (inspection) —— 原 mock 子系统 DB 化 (任务/轨迹/报告)
+-- 巡检路线 inspection_routes 与记录 inspection_records 此前已真实；此处补齐执行层。
+-- ==========================================================================
+CREATE TABLE IF NOT EXISTS inspection_tasks (
+    id           TEXT PRIMARY KEY,
+    task_code    TEXT NOT NULL,
+    title        TEXT NOT NULL,
+    asset_code   TEXT,
+    status       TEXT NOT NULL DEFAULT 'PLANNED',   -- PLANNED/IN_PROGRESS/DONE/OVERDUE
+    assigned_to  TEXT,
+    due_at       TIMESTAMPTZ,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_inspection_tasks_status ON inspection_tasks(status);
+CREATE INDEX IF NOT EXISTS idx_inspection_tasks_asset ON inspection_tasks(asset_code);
+
+CREATE TABLE IF NOT EXISTS inspector_tracks (
+    id             TEXT PRIMARY KEY,
+    inspector_name TEXT,
+    route_code     TEXT,
+    started_at     TIMESTAMPTZ,
+    finished_at    TIMESTAMPTZ,
+    points_count   INTEGER NOT NULL DEFAULT 0,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_inspector_tracks_route ON inspector_tracks(route_code);
+
+CREATE TABLE IF NOT EXISTS inspection_reports (
+    id           TEXT PRIMARY KEY,
+    task_id      TEXT REFERENCES inspection_tasks(id) ON DELETE SET NULL,
+    report_code  TEXT NOT NULL,
+    summary      TEXT,
+    score        INTEGER,
+    generated_at TIMESTAMPTZ,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_inspection_reports_task ON inspection_reports(task_id);
+
+-- 示例 (可删；客户经 /api/inspection-tasks 等录入真实数据)
+INSERT INTO inspection_tasks (id, task_code, title, asset_code, status, assigned_to, due_at) VALUES
+    ('it-sample-001', 'IT-0001', 'B区空压机房日常巡检', 'air_compressor_02', 'PLANNED',    'operator', NOW() + INTERVAL '1 day'),
+    ('it-sample-002', 'IT-0002', '总变电站周检',        'substation_01',    'IN_PROGRESS', 'operator', NOW())
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO inspection_reports (id, task_id, report_code, summary, score, generated_at) VALUES
+    ('irpt-sample-001', 'it-sample-001', 'IRPT-0001', '示例：完成情况良好', 92, NOW())
+ON CONFLICT (id) DO NOTHING;

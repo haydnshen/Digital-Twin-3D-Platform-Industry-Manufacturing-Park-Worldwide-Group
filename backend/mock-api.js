@@ -34,9 +34,6 @@ const MOCK = {
     videoRecordings: [],
     aiBehaviorEvents: [],
     cameraPresets: [],
-    inspectionTasks: [],
-    inspectorTracks: [],
-    inspectionReports: [],
     preventiveMaintenance: [],
     workorderKpis: [],
     knowledgeArticles: [],
@@ -326,35 +323,7 @@ function initMockData(genId) {
         }));
     }
 
-    // 9. Inspection
-    for (let i = 0; i < 18; i++) {
-        const taskId = genId('it');
-        MOCK.inspectionTasks.push({
-            id: taskId,
-            taskCode: `IT-${String(i + 1).padStart(4, '0')}`,
-            title: `Inspection task ${i + 1}`,
-            assetCode: pick(ASSET_CODES, i),
-            status: ['PLANNED', 'IN_PROGRESS', 'DONE', 'OVERDUE'][i % 4],
-            assignedTo: pick(USERS, i),
-            dueAt: isoDaysAgo(i % 14),
-            createdAt: isoDaysAgo(30 - i),
-            updatedAt: isoDaysAgo(i % 5),
-        });
-        MOCK.inspectorTracks.push(item('itrk', {
-            inspectorName: pick(USERS, i),
-            routeCode: `ROUTE-${String(i + 1).padStart(4, '0')}`,
-            startedAt: isoDaysAgo(i % 7),
-            finishedAt: i % 4 === 2 ? isoDaysAgo(i % 5) : null,
-            pointsCount: 5 + (i % 10),
-        }));
-        MOCK.inspectionReports.push(item('irpt', {
-            taskId,
-            reportCode: `IRPT-${String(i + 1).padStart(4, '0')}`,
-            summary: `Summary for inspection task ${i + 1}`,
-            score: 70 + (i * 7) % 30,
-            generatedAt: isoDaysAgo(i % 7),
-        }));
-    }
+    // 9. Inspection —— 已 DB 化 (db/init.sql inspection_tasks/tracks/reports + server.js 真实端点)，跳过 mock 种子
 
     // 10. Workorders
     for (let i = 0; i < 16; i++) {
@@ -658,10 +627,7 @@ function registerMockApi(app, helpers) {
         res.json({ ok: true, cameraId: req.params.id, ptz: req.body || {}, message: 'Mock PTZ command accepted' });
     }));
 
-    // 9. Inspection
-    crud('/api/inspection-tasks', MOCK.inspectionTasks, 'it');
-    crud('/api/inspector-tracks', MOCK.inspectorTracks, 'itrk');
-    crud('/api/inspection-reports', MOCK.inspectionReports, 'irpt');
+    // 9. Inspection —— 已 DB 化 (server.js /api/inspection-tasks|inspector-tracks|inspection-reports)，不再走 mock
 
     // 10. Workorders enrichment
     crud('/api/preventive-maintenance', MOCK.preventiveMaintenance, 'pm');

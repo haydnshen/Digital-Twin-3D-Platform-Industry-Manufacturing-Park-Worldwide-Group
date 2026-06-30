@@ -269,6 +269,9 @@ const WRITE_RULES = [
     { test: (m, p) => m === 'POST' && /^\/alarms\/.+\/workorder$/.test(p), roles: OPS_UP },
     { test: (m, p) => ['POST','PATCH','PUT'].includes(m) && /^\/workorders(\/|$)/.test(p), roles: OPS_UP },
     { test: (m, p) => ['POST','PATCH','PUT','DELETE'].includes(m) && /^\/spare-parts(\/|$)/.test(p), roles: OPS_UP },
+    { test: (m, p) => ['POST','PATCH','PUT','DELETE'].includes(m) && /^\/inspection-tasks(\/|$)/.test(p), roles: OPS_UP },
+    { test: (m, p) => ['POST','PATCH','PUT','DELETE'].includes(m) && /^\/inspector-tracks(\/|$)/.test(p), roles: OPS_UP },
+    { test: (m, p) => ['POST','PATCH','PUT','DELETE'].includes(m) && /^\/inspection-reports(\/|$)/.test(p), roles: OPS_UP },
 ];
 
 // /api 总守卫：除登录外都需有效 JWT；命中写规则再按角色校验
@@ -2908,6 +2911,195 @@ app.post('/api/spare-parts/:id/transactions', wrap(async (req, res) => {
         VALUES ($1,$2,$3,$4,$5,$6) RETURNING *
     `, [genId('spt'), req.params.id, b.type, qty, b.operator || req.user?.username || null, b.note || null]);
     res.status(201).json(sparePartTxRow(rows[0]));
+}));
+
+// ==========================================================================
+// API · 巡检执行 (inspection-tasks / inspector-tracks / inspection-reports)
+// DB 化 (原 mock-api 子系统迁出)；契约与 mock 一致 (camelCase)。
+// 巡检路线 inspection_routes 与记录 inspection_records 此前已真实，此处补齐执行层。
+// ==========================================================================
+const inspectionTaskRow = (r) => r && ({
+    id: r.id, taskCode: r.task_code, title: r.title, assetCode: r.asset_code,
+    status: r.status, assignedTo: r.assigned_to, dueAt: r.due_at,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+});
+const inspectorTrackRow = (r) => r && ({
+    id: r.id, inspectorName: r.inspector_name, routeCode: r.route_code,
+    startedAt: r.started_at, finishedAt: r.finished_at, pointsCount: r.points_count,
+    createdAt: r.created_at,
+});
+const inspectionReportRow = (r) => r && ({
+    id: r.id, taskId: r.task_id, reportCode: r.report_code, summary: r.summary,
+    score: r.score, generatedAt: r.generated_at, createdAt: r.created_at,
+});
+
+// --- 巡检任务 ---
+app.get('/api/inspection-tasks', wrap(async (req, res) => {
+    const { limit, offset } = getPagination(req, { defaultLimit: 20, maxLimit: 200 });
+    const where = []; const params = [];
+    const add = (col, val) => { if (String(val || '').trim()) { params.push(`%${String(val).toLowerCase()}%`); where.push(`LOWER(${col}) LIKE $${params.length}`); } };
+    add('asset_code', req.query.assetCode); add('status', req.query.status); add('assigned_to', req.query.assignedTo);
+    let baseSql = 'SELECT * FROM inspection_tasks';
+    if (where.length) baseSql += ' WHERE ' + where.join(' AND ');
+    const sql = `${baseSql} ORDER BY created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
+    const [total, { rows }] = await Promise.all([countTotal(baseSql, params), q(sql, [...params, limit, offset])]);
+    res.json({ items: rows.map(inspectionTaskRow), total, limit, offset });
+}));
+app.get('/api/inspection-tasks/:id', wrap(async (req, res) => {
+    const err = validateString(req.params.id, { required: true, max: 80, pattern: SAFE_ID_RE, label: 'id' });
+    if (err) return badRequest(res, err);
+    const { rows } = await q('SELECT * FROM inspection_tasks WHERE id=$1', [req.params.id]);
+    if (!rows[0]) return res.status(404).json({ error: 'not_found' });
+    res.json(inspectionTaskRow(rows[0]));
+}));
+app.post('/api/inspection-tasks', wrap(async (req, res) => {
+    const b = req.body || {};
+    const err = validateString(b.title, { required: true, max: 200, label: 'title' })
+        || validateString(b.assetCode, { max: 120, pattern: SAFE_CODE_RE, label: 'assetCode' })
+        || validateString(b.status, { max: 30, pattern: SAFE_CODE_RE, label: 'status' })
+        || validateString(b.assignedTo, { max: 80, label: 'assignedTo' });
+    if (err) return badRequest(res, err);
+    const id = genId('it');
+    const { rows } = await q(`
+        INSERT INTO inspection_tasks (id, task_code, title, asset_code, status, assigned_to, due_at)
+        VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *
+    `, [id, b.taskCode || `IT-${id.split('-').pop()}`, b.title, b.assetCode || null, b.status || 'PLANNED', b.assignedTo || null, b.dueAt || null]);
+    res.status(201).json(inspectionTaskRow(rows[0]));
+}));
+app.patch('/api/inspection-tasks/:id', wrap(async (req, res) => {
+    const err = validateString(req.params.id, { required: true, max: 80, pattern: SAFE_ID_RE, label: 'id' });
+    if (err) return badRequest(res, err);
+    const b = req.body || {};
+    const fields = []; const params = [];
+    const set = (col, val) => { params.push(val); fields.push(`${col}=$${params.length}`); };
+    if (b.title !== undefined) { const e = validateString(b.title, { required: true, max: 200, label: 'title' }); if (e) return badRequest(res, e); set('title', b.title); }
+    if (b.taskCode !== undefined) set('task_code', b.taskCode);
+    if (b.assetCode !== undefined) set('asset_code', b.assetCode);
+    if (b.status !== undefined) set('status', b.status);
+    if (b.assignedTo !== undefined) set('assigned_to', b.assignedTo);
+    if (b.dueAt !== undefined) set('due_at', b.dueAt);
+    if (!fields.length) return badRequest(res, 'nothing_to_update');
+    params.push(req.params.id);
+    const { rows } = await q(`UPDATE inspection_tasks SET ${fields.join(', ')}, updated_at=NOW() WHERE id=$${params.length} RETURNING *`, params);
+    if (!rows[0]) return res.status(404).json({ error: 'not_found' });
+    res.json(inspectionTaskRow(rows[0]));
+}));
+app.delete('/api/inspection-tasks/:id', wrap(async (req, res) => {
+    const err = validateString(req.params.id, { required: true, max: 80, pattern: SAFE_ID_RE, label: 'id' });
+    if (err) return badRequest(res, err);
+    const { rows } = await q('DELETE FROM inspection_tasks WHERE id=$1 RETURNING id', [req.params.id]);
+    if (!rows[0]) return res.status(404).json({ error: 'not_found' });
+    res.json({ ok: true }); // inspection_reports.task_id ON DELETE SET NULL，保留报告历史
+}));
+
+// --- 巡检轨迹 ---
+app.get('/api/inspector-tracks', wrap(async (req, res) => {
+    const { limit, offset } = getPagination(req, { defaultLimit: 20, maxLimit: 200 });
+    const where = []; const params = [];
+    const add = (col, val) => { if (String(val || '').trim()) { params.push(`%${String(val).toLowerCase()}%`); where.push(`LOWER(${col}) LIKE $${params.length}`); } };
+    add('route_code', req.query.routeCode); add('inspector_name', req.query.inspectorName);
+    let baseSql = 'SELECT * FROM inspector_tracks';
+    if (where.length) baseSql += ' WHERE ' + where.join(' AND ');
+    const sql = `${baseSql} ORDER BY created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
+    const [total, { rows }] = await Promise.all([countTotal(baseSql, params), q(sql, [...params, limit, offset])]);
+    res.json({ items: rows.map(inspectorTrackRow), total, limit, offset });
+}));
+app.get('/api/inspector-tracks/:id', wrap(async (req, res) => {
+    const err = validateString(req.params.id, { required: true, max: 80, pattern: SAFE_ID_RE, label: 'id' });
+    if (err) return badRequest(res, err);
+    const { rows } = await q('SELECT * FROM inspector_tracks WHERE id=$1', [req.params.id]);
+    if (!rows[0]) return res.status(404).json({ error: 'not_found' });
+    res.json(inspectorTrackRow(rows[0]));
+}));
+app.post('/api/inspector-tracks', wrap(async (req, res) => {
+    const b = req.body || {};
+    const err = validateString(b.inspectorName, { max: 80, label: 'inspectorName' })
+        || validateString(b.routeCode, { max: 80, pattern: SAFE_CODE_RE, label: 'routeCode' });
+    if (err) return badRequest(res, err);
+    const { rows } = await q(`
+        INSERT INTO inspector_tracks (id, inspector_name, route_code, started_at, finished_at, points_count)
+        VALUES ($1,$2,$3,$4,$5,$6) RETURNING *
+    `, [genId('itrk'), b.inspectorName || null, b.routeCode || null, b.startedAt || null, b.finishedAt || null, Number.isFinite(Number(b.pointsCount)) ? Number(b.pointsCount) : 0]);
+    res.status(201).json(inspectorTrackRow(rows[0]));
+}));
+app.patch('/api/inspector-tracks/:id', wrap(async (req, res) => {
+    const err = validateString(req.params.id, { required: true, max: 80, pattern: SAFE_ID_RE, label: 'id' });
+    if (err) return badRequest(res, err);
+    const b = req.body || {};
+    const fields = []; const params = [];
+    const set = (col, val) => { params.push(val); fields.push(`${col}=$${params.length}`); };
+    if (b.inspectorName !== undefined) set('inspector_name', b.inspectorName);
+    if (b.routeCode !== undefined) set('route_code', b.routeCode);
+    if (b.startedAt !== undefined) set('started_at', b.startedAt);
+    if (b.finishedAt !== undefined) set('finished_at', b.finishedAt);
+    if (b.pointsCount !== undefined) set('points_count', Number.isFinite(Number(b.pointsCount)) ? Number(b.pointsCount) : 0);
+    if (!fields.length) return badRequest(res, 'nothing_to_update');
+    params.push(req.params.id);
+    const { rows } = await q(`UPDATE inspector_tracks SET ${fields.join(', ')} WHERE id=$${params.length} RETURNING *`, params);
+    if (!rows[0]) return res.status(404).json({ error: 'not_found' });
+    res.json(inspectorTrackRow(rows[0]));
+}));
+app.delete('/api/inspector-tracks/:id', wrap(async (req, res) => {
+    const err = validateString(req.params.id, { required: true, max: 80, pattern: SAFE_ID_RE, label: 'id' });
+    if (err) return badRequest(res, err);
+    const { rows } = await q('DELETE FROM inspector_tracks WHERE id=$1 RETURNING id', [req.params.id]);
+    if (!rows[0]) return res.status(404).json({ error: 'not_found' });
+    res.json({ ok: true });
+}));
+
+// --- 巡检报告 ---
+app.get('/api/inspection-reports', wrap(async (req, res) => {
+    const { limit, offset } = getPagination(req, { defaultLimit: 20, maxLimit: 200 });
+    const where = []; const params = [];
+    if (req.query.taskId && String(req.query.taskId).trim()) { params.push(req.query.taskId); where.push(`task_id=$${params.length}`); }
+    let baseSql = 'SELECT * FROM inspection_reports';
+    if (where.length) baseSql += ' WHERE ' + where.join(' AND ');
+    const sql = `${baseSql} ORDER BY created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
+    const [total, { rows }] = await Promise.all([countTotal(baseSql, params), q(sql, [...params, limit, offset])]);
+    res.json({ items: rows.map(inspectionReportRow), total, limit, offset });
+}));
+app.get('/api/inspection-reports/:id', wrap(async (req, res) => {
+    const err = validateString(req.params.id, { required: true, max: 80, pattern: SAFE_ID_RE, label: 'id' });
+    if (err) return badRequest(res, err);
+    const { rows } = await q('SELECT * FROM inspection_reports WHERE id=$1', [req.params.id]);
+    if (!rows[0]) return res.status(404).json({ error: 'not_found' });
+    res.json(inspectionReportRow(rows[0]));
+}));
+app.post('/api/inspection-reports', wrap(async (req, res) => {
+    const b = req.body || {};
+    const err = validateString(b.reportCode, { max: 80, pattern: SAFE_CODE_RE, label: 'reportCode' })
+        || validateString(b.summary, { max: 1000, label: 'summary' });
+    if (err) return badRequest(res, err);
+    const id = genId('irpt');
+    const { rows } = await q(`
+        INSERT INTO inspection_reports (id, task_id, report_code, summary, score, generated_at)
+        VALUES ($1,$2,$3,$4,$5,$6) RETURNING *
+    `, [id, b.taskId || null, b.reportCode || `IRPT-${id.split('-').pop()}`, b.summary || null, Number.isFinite(Number(b.score)) ? Number(b.score) : null, b.generatedAt || null]);
+    res.status(201).json(inspectionReportRow(rows[0]));
+}));
+app.patch('/api/inspection-reports/:id', wrap(async (req, res) => {
+    const err = validateString(req.params.id, { required: true, max: 80, pattern: SAFE_ID_RE, label: 'id' });
+    if (err) return badRequest(res, err);
+    const b = req.body || {};
+    const fields = []; const params = [];
+    const set = (col, val) => { params.push(val); fields.push(`${col}=$${params.length}`); };
+    if (b.taskId !== undefined) set('task_id', b.taskId);
+    if (b.reportCode !== undefined) set('report_code', b.reportCode);
+    if (b.summary !== undefined) set('summary', b.summary);
+    if (b.score !== undefined) set('score', Number.isFinite(Number(b.score)) ? Number(b.score) : null);
+    if (b.generatedAt !== undefined) set('generated_at', b.generatedAt);
+    if (!fields.length) return badRequest(res, 'nothing_to_update');
+    params.push(req.params.id);
+    const { rows } = await q(`UPDATE inspection_reports SET ${fields.join(', ')} WHERE id=$${params.length} RETURNING *`, params);
+    if (!rows[0]) return res.status(404).json({ error: 'not_found' });
+    res.json(inspectionReportRow(rows[0]));
+}));
+app.delete('/api/inspection-reports/:id', wrap(async (req, res) => {
+    const err = validateString(req.params.id, { required: true, max: 80, pattern: SAFE_ID_RE, label: 'id' });
+    if (err) return badRequest(res, err);
+    const { rows } = await q('DELETE FROM inspection_reports WHERE id=$1 RETURNING id', [req.params.id]);
+    if (!rows[0]) return res.status(404).json({ error: 'not_found' });
+    res.json({ ok: true });
 }));
 
 // ==========================================================================
