@@ -29,7 +29,7 @@
 
 ## C. 数据/内容缺口（能跑，但显示假/样本数据）
 
-- **60+ mock API 端点**（备件、工单、巡检、碳排放、化学库存、SSO provider 等）是**内存假数据且无对应 DB 表**（`backend/mock-api.js`，`registerMockApi` 无条件挂载）。客户用这些模块需逐个建表或对接源系统。
+- **mock 子系统 → DB 迁移进行中**：原 ~60 个 mock 端点（备件/工单/巡检/碳排放/化学/SSO…）曾是内存假数据且无 DB 表。现已：① prod 默认关闭 mock-api（`ENABLE_MOCK_API` 显式才开，未实现子系统诚实 404）；② 已 DB 化 **备件(+流水)、巡检任务/轨迹/报告**；**剩余 ~56 个**待按样板逐个建表 + 真实端点。
 - **前端「绝对防御级 Mock 拦截器」**（`web/src/main.js`）把遥测类失败请求**静默替换成 200 假数据**——已加可见「演示数据」角标 + `_demoFallback` 标记（见修复记录），但根治需对接真实数据源。
 - 能耗 / topic-layer 的 `demo-fallback`、站点总览程序化兜底、天气/人员/合规 `Math.random()`。
 - 告警**无种子**（`/api/alarms` 空列表，须等真实越限才生成）。
@@ -76,6 +76,8 @@
 | `f49baca` | **自包含多阶段镜像**：web/editor dist 在镜像内构建（多阶段 Dockerfile）；dev/prod compose 去掉 `web/dist`·`editor/dist` bind-mount（修复全新克隆 `/api/readiness` frontendDist=false 阻塞）；nginx 降为纯 TLS 反代 + 安全头；`.dockerignore` 瘦身上下文；运行端 `enabled` 默认 false（布局优先，绝不空白） | `docker compose -f docker-compose.prod.yml build backend` 通过（web/editor `vite build` + runtime 9 步全过，产物入镜像） |
 | `e61cd3b` | **就绪报告 + 代码层加固**：① 启动守卫增 `DEVICE_DEMO_PASSWORD` 强度检查；② mock 拦截器挂「演示数据」角标 + `_demoFallback` 标记；③ `.env.example` 补 `GRAFANA_ADMIN_PASSWORD` | `node --check backend/server.js` 通过；角标/守卫运行期未验（见下） |
 | `90ca249` | **P0/P3 代码层可修复项**：① 模型转换器 fail-loud（GLB/glTF 透传；IFC/STEP/FBX 无 `CONVERTER_COMMAND` 时标 FAILED + 可操作提示，不再静默伪装 GLB）；② dev compose 端口全绑 `127.0.0.1`；③ prod 移除未用 `8083`；④ nginx `server_name` 通配 `_`（免现场改域名） | `node --check model-converter` 通过；dev/prod `compose config` VALID |
+| `b6652ac` | **开启 mock→DB 迁移**：① prod 默认关 mock-api（`ENABLE_MOCK_API=1` 显式才开 → 未实现子系统诚实 404，不再以假数据冒充真实）；② 备件库存 DB 化样板（`spare_parts`+流水表 + 真实 `/api/spare-parts` CRUD，前端契约不变） | `node --check` 通过 |
+| `7ebaf1e` | **巡检执行 DB 化**：`inspection_tasks`/`inspector_tracks`/`inspection_reports` 迁出 mock（真实 CRUD + WRITE_RULES OPS_UP）；至此**巡检域全真实**（路线/记录 + 执行层） | `node --check` 通过；无悬挂引用 |
 
 **外加本地（gitignored，不进 git）**：`deployment/.env.production` 就地修正 `WS_BROADCAST_ALL=0`、限流恢复 5/15min·100、`DEVICE_DEMO_PASSWORD=` 置空；需**重启后端**生效。
 
@@ -104,7 +106,7 @@
 - 视频：真实 RTSP/HLS/萤石流地址（当前 `demo.example.com` 占位）。【客户】
 
 **P2 · 数据与功能补齐**
-- 60+ mock API 端点（备件/工单/巡检/碳排放/化学/SSO 等）内存假数据且无 DB 表 → 逐个建表或对接源系统。【开发】
+- mock→DB 迁移进行中：已迁 **备件(+流水)、巡检任务/轨迹/报告**（`b6652ac`/`7ebaf1e`，前端契约不变）；**剩余 ~56 个 mock 子系统**（化学库存/碳排放/工单KPI/SSO 等）待按样板逐个 DB 化。【开发】
 - 18/19 平台菜单为 `skeleton` 卡片骨架（仅 `twin-3d` native）→ cockpit/alarms/workorder/video/energy 等功能补齐。【开发】
 - ~~topic-layer 真实路由~~ ✅ 代码已支持（用后端 `networkSegments`）；缺 `topic_layer_bindings` 拓扑数据。【客户数据】
 - ~~站点趋势 history~~ ✅ 代码已接 `/api/stations/:code/history`；缺 telemetry 历史数据。【客户数据】
