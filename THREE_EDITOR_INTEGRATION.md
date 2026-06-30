@@ -80,8 +80,30 @@ cd editor && npm install && npm run build      # 产物 editor/dist/
 4. 联调（dev）：起 `editor`(7070) + `web`(5175) + 后端(3000)；打开任一 `vendor-runtime` 模块 → iframe 加载 `/editor/`；双击对象 → 右侧对象状态面板更新；平台侧定位 → 编辑器聚焦对象。
 5. 回归：`twin-3d` 仍为原生 Three.js，不受影响。
 
-## 6. 已知限制 / 后续
+## 6. 运行端启用策略（绝不空白 · 布局优先）
 
-- 业务模块内运行端显示的是编辑器三维视图（`?preview=1` 已隐藏工具栏）；如需更纯净的运行态，可再加 `?mode=runtime` 收起剩余控件。
-- 自动载入「我们的场景」需把 `asset_tree_core.json` 转为 three-editor `sceneParams`（modelList/rootInfo）格式 —— 转换器为后续工作；当前可用 `?model=<glb>` 或编辑器内手动导入。
+13 个业务模块（cockpit/process/alarms/energy…）的中区渲染遵循**布局优先**：
+
+- **默认 disabled**：`fetchVendorConfig()` 在未配置真实园区内容时返回 `enabled:false` → 平台壳回退到**卡片布局**（`layout-renderer`，真实 `/api` 数据 + demo 兜底），**绝不显示空白画布**。
+- **配内容才启用**：仅当配置了真实园区内容时 `enabled:true`，iframe 带 `?model=`/`?scene=`，编辑器 `host-bridge` autoboot 加载真实园区。
+- **完整真实园区始终在线**：`twin-3d` 原生页（`AssetTwinEngine` 直渲 `asset_tree_core.json`，100 栋楼）不受编辑器开关影响，是当前唯一完整真实的三维园区视图。
+
+### 如何让编辑器显示真实园区（A 的落地）
+
+编辑器是 **GLB 模型驱动**的，而园区数据是程序化的 `asset_tree_core.json`（仅 `AssetTwinEngine` 能直渲）。故编辑器要显示园区，需先有一份**园区 GLB**：
+
+1. **产出园区 GLB**（任选其一）：
+   - 流水线：`python scripts/build_whitemodel.py --arch <arch.dxf>` 产出建筑白模 GLB（当前仓库无源 DXF，需客户提供图纸）。
+   - 后台上传：经 `/api/model-uploads` 上传 GLB → 落到 `/uploaded-models/<x>.glb`。
+2. **注入默认场景 URL**：在 `web/index.html`（或部署模板）置
+   ```html
+   <script>window.__EDITOR_RUNTIME_MODEL__ = '/uploaded-models/campus.glb';</script>
+   ```
+   （或 `window.__EDITOR_RUNTIME_SCENE__` 指向 sceneParams JSON）。`data-client.js` 据此把 `enabled` 置 true，并在 iframe URL 拼 `?model=…`，编辑器 autoboot 加载。
+3. 未注入前：13 模块显示卡片布局；`vendor-editor`（admin）页仍可手动载入模型作者。
+
+## 7. 已知限制 / 后续
+
+- 自动载入「我们的场景」目前走 GLB 路径（见 §6）；把 `asset_tree_core.json` 直接转 three-editor `sceneParams` 的转换器为后续工作。
 - GIS/Cesium 地图功能在开源编辑器内仍依赖外部瓦片服务，离线场景下不可用（非核心路径）。
+- 前端平台文件名仍保留 `vendor-*`（槽位通用名，非山海鲸专有）；机械改名为 `editor-*` 列为后续可选清理。

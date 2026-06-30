@@ -69,7 +69,9 @@ services:
   # Backend API & 前端静态托管
   # ==========================================
   backend:
-    build: ./backend
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     container_name: iiot_backend
     ports:
       - "${PORT:-3000}:3000"
@@ -127,8 +129,8 @@ services:
       - ./frontend:/app/public:ro
       # 将 db 目录挂载进后端，使其启动时可执行 init.sql
       - ./db:/app/db:ro
-      # 路线A 前端构建产物 (vite build 输出) 挂到 /twin
-      - ./web/dist:/app/web-dist:ro
+      # web-dist / editor-dist 由多阶段 Dockerfile 构建进镜像(自包含)，不再 bind-mount
+      # 否则全新克隆时宿主 web/dist 为空会覆盖镜像内构建产物，导致 /api/readiness frontendDist=false
       - model-uploads:${MODEL_UPLOAD_ROOT:-/app/storage/model-uploads}
     depends_on:
       emqx:

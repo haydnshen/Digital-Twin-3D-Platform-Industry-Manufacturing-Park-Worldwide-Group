@@ -1,0 +1,36 @@
+# 构建上下文瘦身：多阶段 Dockerfile 在镜像内重建 web/editor，宿主的依赖与产物无需进上下文。
+**/node_modules
+**/dist
+**/.vite-cache
+**/__pycache__
+.git
+.aider*
+.claude
+.kimi
+.mcp
+ref/
+output/
+reports/
+backups/
+*.log
+**/test-results
+**/playwright-report
+**/blob-report
+
+# 密钥/证书/本地环境绝不进镜像
+.env
+.env.*
+deployment/.env.production
+deployment/.env.*.local
+deployment/ssl/*.key
+deployment/ssl/*.pem
+deployment/ssl/*.p12
+*.key
+*.pem
+
+# 编辑器演示资源(gitignored；新鲜克隆本就缺失，这里再保险一层)
+editor/public/cesium
+editor/public/js
+editor/public/files/resource
+editor/public/files/video
+editor/public/files/channels

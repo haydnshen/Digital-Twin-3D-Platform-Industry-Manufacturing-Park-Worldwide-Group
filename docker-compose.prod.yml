@@ -65,7 +65,9 @@ services:
       - iiot_net
 
   backend:
-    build: ./backend
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     container_name: iiot_backend
     # 仅监听 127.0.0.1，公网访问请通过前置 HTTPS 反向代理
     ports:
@@ -120,8 +122,7 @@ services:
     volumes:
       - ./frontend:/app/public:ro
       - ./db:/app/db:ro
-      - ./web/dist:/app/web-dist:ro
-      - ./editor/dist:/app/editor-dist:ro
+      # web-dist / editor-dist 由多阶段 Dockerfile 构建进镜像(自包含)，不再 bind-mount
       - model-uploads:${MODEL_UPLOAD_ROOT:-/app/storage/model-uploads}
     depends_on:
       emqx:
@@ -170,9 +171,6 @@ services:
     volumes:
       - ./deployment/nginx-prod.conf:/etc/nginx/conf.d/default.conf:ro
       - ./deployment/ssl:/etc/nginx/ssl:ro
-      - ./web/dist:/app/web-dist:ro
-      - ./editor/dist:/app/editor-dist:ro
-      - ./frontend/templates:/app/public/templates:ro
     depends_on:
       backend:
         condition: service_healthy

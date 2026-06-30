@@ -192,7 +192,7 @@ This lets the platform demonstrate telemetry-driven topic layers before customer
 
 For a customer-facing demo:
 
-- Build frontend successfully (`cd web && npm run build`).
+- 前端构建产物 (`web/dist` + `editor/dist`) 由多阶段 Dockerfile 在 `docker compose up -d --build` 时自动构建进后端镜像(自包含)；仅非 Docker 本地运行才需手动 `cd web && npm run build` / `cd editor && npm run build`。
 - Run `node scripts/prod-env-check.js` and confirm `[PASS]`.
 - Start backend successfully with `NODE_ENV=production`.
 - Confirm backend refuses to start if `CORS_ORIGIN=*`, default `SEED_PASSWORD`, or `PUBLIC_DEMO_GETS=1`.
@@ -245,7 +245,7 @@ Prometheus 抓取 `/metrics`、`/healthz`，Alertmanager 可按需接入企业�
 
 商业「山海鲸」供应商集成（Phase A–D：iframe 运行端、postMessage 桥、API 代理、SSO）已**全量移除并替换**为自托管开源 `three-editor`：同源 iframe 嵌入、无 SaaS、无凭证、无 `SHANHAIJING_*` 环境变量。构建/托管/双向联动桥/验收详见 `THREE_EDITOR_INTEGRATION.md`。
 
-要点：编辑器源码 vendoring 于仓库根 `editor/`（`cd editor && npm run build` → `editor/dist/`）；后端 `app.use('/editor', express.static(EDITOR_DIST))`，生产 nginx `location ^~ /editor/`，开发 `web` vite proxy `/editor`→7070；运行端 `/editor/?preview=1`、编辑端 `/editor/#/editor`；双向联动走 `editor/src/host-bridge.js` 同源 postMessage（资产身份用 `assetCode`，取代 `vendorElementId`）；原生 `twin-3d` 不受影响。
+要点：编辑器源码 vendoring 于仓库根 `editor/`（构建产物 `editor/dist` 由多阶段 Dockerfile 在 `docker compose up --build` 时构建进镜像）；后端 `app.use('/editor', express.static(EDITOR_DIST))` 托管于 `/editor`，生产 nginx 仅做 TLS 终止与反代（静态全交后端 express.static），开发 `web` vite proxy `/editor`→7070；运行端 `/editor/?preview=1`、编辑端 `/editor/#/editor`；双向联动走 `editor/src/host-bridge.js` 同源 postMessage（资产身份用 `assetCode`，取代 `vendorElementId`）；原生 `twin-3d` 不受影响。
 
 > ⚠️ 下文 §11.1–§11.8 为**已废弃**的山海鲸历史细节（涉及的 `SHANHAIJING_*` 环境变量、`/api/vendor/shanhaijing/*` 路由、`vendor_*` 数据表均已删除），仅作迁移溯源保留，不再适用。
 
