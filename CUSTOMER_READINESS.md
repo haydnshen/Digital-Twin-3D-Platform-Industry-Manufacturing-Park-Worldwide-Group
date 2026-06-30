@@ -67,13 +67,49 @@
 
 ---
 
-## 修复记录 (Fix Log)
+## 进度记录 (Progress)
 
-本报告产出后落盘的**代码层**修复（详见 git log）：
+### ✅ 已完成
 
-- **E-守卫**：`validateProductionConfig()` 增加 `DEVICE_DEMO_PASSWORD` 强度检查（置空=跳过 demo 设备视为合法；非空且弱/占位则 fail-closed）。
-- **C-可见性**：前端 mock 拦截器在命中假数据时挂出可见「演示数据」角标，并在 payload 打 `_demoFallback` 标记，杜绝「真假数据不可辨」。
-- **`.env.example`**：补 `GRAFANA_ADMIN_PASSWORD=<MUST_SET_IN_PROD>`（原缺失，致 compose 回退 `admin/admin`）。
-- **`.env.production`**（gitignored 现场文件，不进 git）：安全开关就地修正——`WS_BROADCAST_ALL=0`、限流恢复 5/15min·100、`DEVICE_DEMO_PASSWORD` 置空（跳过 demo 设备）；改动需重启后端生效。
+| 提交 | 内容 | 验证 |
+|------|------|------|
+| `f49baca` | **自包含多阶段镜像**：web/editor dist 在镜像内构建（多阶段 Dockerfile）；dev/prod compose 去掉 `web/dist`·`editor/dist` bind-mount（修复全新克隆 `/api/readiness` frontendDist=false 阻塞）；nginx 降为纯 TLS 反代 + 安全头；`.dockerignore` 瘦身上下文；运行端 `enabled` 默认 false（布局优先，绝不空白） | `docker compose -f docker-compose.prod.yml build backend` 通过（web/editor `vite build` + runtime 9 步全过，产物入镜像） |
+| `e61cd3b` | **就绪报告 + 代码层加固**：① 启动守卫增 `DEVICE_DEMO_PASSWORD` 强度检查；② mock 拦截器挂「演示数据」角标 + `_demoFallback` 标记；③ `.env.example` 补 `GRAFANA_ADMIN_PASSWORD` | `node --check backend/server.js` 通过；角标/守卫运行期未验（见下） |
 
-> 仍需**现场/客户**处理：A2 转换器、A3 证书域名、A4 端口防火墙、B 全部（密钥/遥测/资产/3D 图纸/视频流）、C/D 的真实数据与功能补齐、E 中 Grafana 密码（首启设）与 1883 限源 IP。
+**外加本地（gitignored，不进 git）**：`deployment/.env.production` 就地修正 `WS_BROADCAST_ALL=0`、限流恢复 5/15min·100、`DEVICE_DEMO_PASSWORD=` 置空；需**重启后端**生效。
+
+**误报更正**：初评称 prod compose 缺 `EMQX_DASHBOARD__DEFAULT_PASSWORD`，复核 `docker-compose.prod.yml:21` 实际已正确接线（EMQX 仪表盘密码链路可用）。
+
+**验证边界（如实）**：镜像构建已验；`server.js` 守卫仅 `node --check` 语法通过、**未做运行期 fail-closed 验证**；`main.js` 角标**未做浏览器可视化回归**。
+
+**行为变更提示**：清空 `DEVICE_DEMO_PASSWORD` 会停用 demo 设备 `air_compressor_02`（其模拟遥测不再自动开户）；若需保留请改设强随机密码。
+
+---
+
+### ⬜ 未完成项（Open / 现场待办）
+
+按优先级与责任方分组（【责任方】标注）：
+
+**P0 · 上线阻断**
+- **A2 模型转换器是 no-op 桩** → 部署真实转换器并设 `CONVERTER_COMMAND`（IfcConvert / Blender 脚本，仓库未提供）。否则 IFC/STEP/FBX 上传必崩。【开发 + 现场】
+- **A3 自签证书 + `server_name=iiot.local`** → 换真实域名 + Let's Encrypt 证书，改 `server_name` 与证书路径。【现场】
+- **A4 dev compose 暴露 5432/18083/8083** → 强制 `-f docker-compose.prod.yml` 部署；用 dev compose 须防火墙封口。【现场】
+
+**P1 · 现场必配（客户/集成商）**
+- 密钥全量轮换：`JWT_SECRET` / `POSTGRES_PASSWORD` / `MQTT_PASSWORD` / `EMQX_DASHBOARD_PASSWORD` / `SEED_PASSWORD` / `GRAFANA_ADMIN_PASSWORD`。【现场】
+- 遥测接入：Node-RED 边缘网关按 `factory/+/+/telemetry` 向 EMQX 发数（能耗/告警/工单唯一真实来源）；`1883` 限源 IP。【客户 + 现场】
+- 资产台账：真实 CSV 导入 `POST /api/assets/import/csv`（当前种子为虚构「仿真基地 / 苏州牛奶厂」）。【客户】
+- 3D 内容：客户提供 DXF/DWG（8 专业）跑切片流水线，或上传园区 GLB 并注入 `window.__EDITOR_RUNTIME_MODEL__`。**源 DXF + `twin_oop_slicer.py` 未入库，现场不可重生成**。【客户】
+- 视频：真实 RTSP/HLS/萤石流地址（当前 `demo.example.com` 占位）。【客户】
+
+**P2 · 数据与功能补齐**
+- 60+ mock API 端点（备件/工单/巡检/碳排放/化学/SSO 等）内存假数据且无 DB 表 → 逐个建表或对接源系统。【开发】
+- 18/19 平台菜单为 `skeleton` 卡片骨架（仅 `twin-3d` native）→ cockpit/alarms/workorder/video/energy 等功能补齐。【开发】
+- topic-layer 电缆/管线/热网为 3 段固定 bbox 占位 → 真实路由绑定。【开发 + 客户】
+- 站点趋势图为快照占位 → 接 history 时序。【开发】
+- 监控告警 `alertmanager.yml` 为示例 → 接企业微信/钉钉/飞书。【现场】
+
+**P3 · 加固残留**
+- Grafana `GRAFANA_ADMIN_PASSWORD` 首启设置（已进 `.env.example`，需现场填值）。【现场】
+- MQTT `1883`/`8083` 在 prod 仍绑 0.0.0.0 → 限源 IP / 删 `8083`。【现场】
+- GIS/Cesium 仅编辑器内、依赖外部瓦片 + key，离线不可用（非核心）。【按需】
