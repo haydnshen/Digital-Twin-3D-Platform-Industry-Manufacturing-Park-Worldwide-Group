@@ -63,12 +63,26 @@ function sleep(ms) {
     return new Promise((res) => setTimeout(res, ms));
 }
 
+// 已是 glTF 容器格式(.glb/.gltf) → 无需转换，仅规范化扩展名即可被观众端加载。
+function isNativeGltf(p) {
+    return /\.(glb|gltf)$/i.test(p);
+}
+
 function execConverter(inputPath, outputPath) {
     return new Promise((resolve, reject) => {
         if (!CONVERTER_COMMAND) {
-            // skeleton 占位：直接复制文件作为 GLB 替身（实际应接入真实转换器）
-            fs.copyFile(inputPath, outputPath, (err) => (err ? reject(err) : resolve({ exitCode: 0, stdout: 'noop', stderr: '' })));
-            return;
+            // 未配置外部转换器：
+            //   · GLB/glTF → 直接透传(复制并规范化为 .glb)，观众端加载正常；
+            //   · IFC/STEP/FBX/OBJ 等 → 拒绝。绝不"拷贝改名"把不可渲染文件伪装成 GLB，
+            //     否则 model_versions 会被误标 CONVERTED 而观众端加载必崩(静默故障)。
+            if (isNativeGltf(inputPath)) {
+                return fs.copyFile(inputPath, outputPath, (err) => (err ? reject(err) : resolve({ exitCode: 0, stdout: 'gltf-passthrough', stderr: '' })));
+            }
+            return reject(new Error(
+                `未配置 CONVERTER_COMMAND，无法转换 ${path.extname(inputPath) || '(无扩展名)'} 格式为 GLB。` +
+                `请在环境变量设置 CONVERTER_COMMAND (例：IfcConvert {input} {output}，` +
+                `或 blender --background --python convert_to_glb.py -- {input} {output}) 后重新上传。`
+            ));
         }
         // 命令模板：{input} {output}
         const cmd = CONVERTER_COMMAND.replace(/\{input\}/g, inputPath).replace(/\{output\}/g, outputPath);
@@ -187,7 +201,7 @@ async function processOne() {
 
 async function loop() {
     ensureDir(MODEL_UPLOAD_ROOT);
-    console.log(`[CONVERTER] Started. command=${CONVERTER_COMMAND || '<noop-skeleton>'} poll=${POLL_MS}ms parallel=${PARALLEL}`);
+    console.log(`[CONVERTER] Started. command=${CONVERTER_COMMAND || '<none — 仅 GLB/glTF 透传；IFC/STEP/FBX 将标记 FAILED>'} poll=${POLL_MS}ms parallel=${PARALLEL}`);
     while (true) {
         try {
             let worked = false;
