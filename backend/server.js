@@ -3103,6 +3103,206 @@ app.delete('/api/inspection-reports/:id', wrap(async (req, res) => {
 }));
 
 // ==========================================================================
+// API · 通用 JSONB 实体 (app_entities) —— mock 长尾子系统批量 DB 化
+// --------------------------------------------------------------------------
+// 原 mock-api 的 ~40 个 O&M CRUD 子系统(告警规则/能耗优化/化学库存/...+资产子资源)
+// 迁此统一表 (resource_type + data JSONB [+ parent_asset_code])。核心域(资产/遥测/
+// 告警事件/工单/备件/巡检)仍为各自关系表；此处只承接长尾 O&M 实体。
+// 契约与原 mock 一致: {id, ...body, createdAt, updatedAt}；list 返回 {items,total,limit,offset}，
+// 任意 query key 做 data->>'key' ILIKE 模糊过滤(对齐 mockList)，按 created_at 倒序。
+// 写操作由 requireRoles 就地 RBAC (OPS_UP / ADMIN_UP)。前端卡片零改动。
+// ==========================================================================
+const JSON_KEY_RE = /^[a-zA-Z0-9_]+$/;
+const jsonEntityRow = (r) => r && { ...(r.data || {}), id: r.id, createdAt: r.created_at, updatedAt: r.updated_at };
+function requireRoles(req, res, roles) {
+    if (!req.user || !roles.includes(req.user.role)) {
+        res.status(403).json({ error: 'forbidden', message: '权限不足' });
+        return false;
+    }
+    return true;
+}
+
+// 顶层资源 CRUD 工厂
+function registerJsonCrud(basePath, type, prefix, roles) {
+    const COLS = 'id, data, created_at, updated_at';
+    app.get(basePath, wrap(async (req, res) => {
+        const { limit, offset } = getPagination(req, { defaultLimit: 20, maxLimit: 200 });
+        const where = ['resource_type = $1']; const params = [type];
+        for (const [key, val] of Object.entries(req.query)) {
+            if (key === 'limit' || key === 'offset' || !JSON_KEY_RE.test(key)) continue;
+            const v = String(val || '');
+            if (!v) continue;
+            params.push(`%${v}%`);
+            where.push(`data->>'${key}' ILIKE $${params.length}`);
+        }
+        let baseSql = `SELECT ${COLS} FROM app_entities`;
+        if (where.length) baseSql += ' WHERE ' + where.join(' AND ');
+        const sql = `${baseSql} ORDER BY created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
+        const [total, { rows }] = await Promise.all([countTotal(baseSql, params), q(sql, [...params, limit, offset])]);
+        res.json({ items: rows.map(jsonEntityRow), total, limit, offset });
+    }));
+    app.get(`${basePath}/:id`, wrap(async (req, res) => {
+        const err = validateString(req.params.id, { required: true, max: 80, pattern: SAFE_ID_RE, label: 'id' });
+        if (err) return badRequest(res, err);
+        const { rows } = await q(`SELECT ${COLS} FROM app_entities WHERE resource_type=$1 AND id=$2`, [type, req.params.id]);
+        if (!rows[0]) return res.status(404).json({ error: 'not_found' });
+        res.json(jsonEntityRow(rows[0]));
+    }));
+    app.post(basePath, wrap(async (req, res) => {
+        if (!requireRoles(req, res, roles)) return;
+        const data = req.body && typeof req.body === 'object' ? req.body : {};
+        const { rows } = await q(
+            `INSERT INTO app_entities (id, resource_type, data) VALUES ($1,$2,$3::jsonb) RETURNING ${COLS}`,
+            [genId(prefix), type, JSON.stringify(data)]
+        );
+        res.status(201).json(jsonEntityRow(rows[0]));
+    }));
+    app.patch(`${basePath}/:id`, wrap(async (req, res) => {
+        if (!requireRoles(req, res, roles)) return;
+        const err = validateString(req.params.id, { required: true, max: 80, pattern: SAFE_ID_RE, label: 'id' });
+        if (err) return badRequest(res, err);
+        const patch = req.body && typeof req.body === 'object' ? req.body : {};
+        const { rows } = await q(
+            `UPDATE app_entities SET data = data || $1::jsonb, updated_at = NOW() WHERE resource_type=$2 AND id=$3 RETURNING ${COLS}`,
+            [JSON.stringify(patch), type, req.params.id]
+        );
+        if (!rows[0]) return res.status(404).json({ error: 'not_found' });
+        res.json(jsonEntityRow(rows[0]));
+    }));
+    app.delete(`${basePath}/:id`, wrap(async (req, res) => {
+        if (!requireRoles(req, res, roles)) return;
+        const err = validateString(req.params.id, { required: true, max: 80, pattern: SAFE_ID_RE, label: 'id' });
+        if (err) return badRequest(res, err);
+        const { rows } = await q('DELETE FROM app_entities WHERE resource_type=$1 AND id=$2 RETURNING id', [type, req.params.id]);
+        if (!rows[0]) return res.status(404).json({ error: 'not_found' });
+        res.json({ ok: true });
+    }));
+}
+
+// 资产子资源 CRUD 工厂 (嵌套 /api/assets/:assetCode/<suffix>，按 parent_asset_code 过滤)
+function registerJsonAssetSub(suffix, type, prefix, roles) {
+    const base = `/api/assets/:assetCode/${suffix}`;
+    const COLS = 'id, data, created_at, updated_at';
+    app.get(base, wrap(async (req, res) => {
+        const { limit, offset } = getPagination(req, { defaultLimit: 20, maxLimit: 200 });
+        const where = ['resource_type = $1', 'parent_asset_code = $2']; const params = [type, req.params.assetCode];
+        for (const [key, val] of Object.entries(req.query)) {
+            if (key === 'limit' || key === 'offset' || !JSON_KEY_RE.test(key)) continue;
+            const v = String(val || '');
+            if (!v) continue;
+            params.push(`%${v}%`);
+            where.push(`data->>'${key}' ILIKE $${params.length}`);
+        }
+        const baseSql = `SELECT ${COLS} FROM app_entities WHERE ` + where.join(' AND ');
+        const sql = `${baseSql} ORDER BY created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
+        const [total, { rows }] = await Promise.all([countTotal(baseSql, params), q(sql, [...params, limit, offset])]);
+        res.json({ items: rows.map(jsonEntityRow), total, limit, offset });
+    }));
+    app.get(`${base}/:id`, wrap(async (req, res) => {
+        const { rows } = await q(`SELECT ${COLS} FROM app_entities WHERE resource_type=$1 AND parent_asset_code=$2 AND id=$3`, [type, req.params.assetCode, req.params.id]);
+        if (!rows[0]) return res.status(404).json({ error: 'not_found' });
+        res.json(jsonEntityRow(rows[0]));
+    }));
+    app.post(base, wrap(async (req, res) => {
+        if (!requireRoles(req, res, roles)) return;
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const data = { ...body, assetCode: req.params.assetCode };
+        const { rows } = await q(
+            `INSERT INTO app_entities (id, resource_type, parent_asset_code, data) VALUES ($1,$2,$3,$4::jsonb) RETURNING ${COLS}`,
+            [genId(prefix), type, req.params.assetCode, JSON.stringify(data)]
+        );
+        res.status(201).json(jsonEntityRow(rows[0]));
+    }));
+    app.patch(`${base}/:id`, wrap(async (req, res) => {
+        if (!requireRoles(req, res, roles)) return;
+        const patch = req.body && typeof req.body === 'object' ? req.body : {};
+        const { rows } = await q(
+            `UPDATE app_entities SET data = data || $1::jsonb, updated_at = NOW() WHERE resource_type=$2 AND parent_asset_code=$3 AND id=$4 RETURNING ${COLS}`,
+            [JSON.stringify(patch), type, req.params.assetCode, req.params.id]
+        );
+        if (!rows[0]) return res.status(404).json({ error: 'not_found' });
+        res.json(jsonEntityRow(rows[0]));
+    }));
+    app.delete(`${base}/:id`, wrap(async (req, res) => {
+        if (!requireRoles(req, res, roles)) return;
+        const { rows } = await q('DELETE FROM app_entities WHERE resource_type=$1 AND parent_asset_code=$2 AND id=$3 RETURNING id', [type, req.params.assetCode, req.params.id]);
+        if (!rows[0]) return res.status(404).json({ error: 'not_found' });
+        res.json({ ok: true });
+    }));
+}
+
+// --- 注册：长尾 O&M 子系统 (DB-backed JSONB；契约同原 mock) ---
+// 3. 告警增强
+registerJsonCrud('/api/alarm-rules', 'alarm_rules', 'ar', OPS_UP);
+registerJsonCrud('/api/alarm-notifications', 'alarm_notifications', 'an', OPS_UP);
+registerJsonCrud('/api/predictive-warnings', 'predictive_warnings', 'pw', OPS_UP);
+// 4. 工艺监测
+registerJsonCrud('/api/process-point-tags', 'process_point_tags', 'ppt', OPS_UP);
+registerJsonCrud('/api/trend-groups', 'trend_groups', 'tg', OPS_UP);
+registerJsonCrud('/api/operation-tickets', 'operation_tickets', 'ot', OPS_UP);
+registerJsonCrud('/api/process-boards', 'process_boards', 'pb', OPS_UP);
+// 5. 能耗与碳
+registerJsonCrud('/api/carbon-emissions', 'carbon_emissions', 'ce', OPS_UP);
+registerJsonCrud('/api/energy-optimization', 'energy_optimization', 'eo', OPS_UP);
+registerJsonCrud('/api/energy-benchmarks', 'energy_benchmarks', 'eb', OPS_UP);
+// 6. 安全与应急
+registerJsonCrud('/api/gas-monitor-points', 'gas_monitor_points', 'gmp', OPS_UP);
+registerJsonCrud('/api/fire-facilities', 'fire_facilities', 'ff', OPS_UP);
+registerJsonCrud('/api/emergency-plans', 'emergency_plans', 'ep', OPS_UP);
+registerJsonCrud('/api/personnel-positions', 'personnel_positions', 'pp', OPS_UP);
+registerJsonCrud('/api/evacuation-routes', 'evacuation_routes', 'er', OPS_UP);
+// 7. 地下管网
+registerJsonCrud('/api/pipe-segments', 'pipe_segments', 'ps', OPS_UP);
+registerJsonCrud('/api/manholes', 'manholes', 'mh', OPS_UP);
+registerJsonCrud('/api/cctv-inspections', 'cctv_inspections', 'cctv', OPS_UP);
+// 8. 视频与 AI
+registerJsonCrud('/api/video-recordings', 'video_recordings', 'vr', OPS_UP);
+registerJsonCrud('/api/ai-behavior-events', 'ai_behavior_events', 'aibe', OPS_UP);
+registerJsonCrud('/api/camera-presets', 'camera_presets', 'cp', OPS_UP);
+// 10. 工单增强
+registerJsonCrud('/api/preventive-maintenance', 'preventive_maintenance', 'pm', OPS_UP);
+registerJsonCrud('/api/workorder-kpis', 'workorder_kpis', 'wkpi', OPS_UP);
+registerJsonCrud('/api/knowledge-articles', 'knowledge_articles', 'ka', OPS_UP);
+// 11. 分析
+registerJsonCrud('/api/custom-dashboards', 'custom_dashboards', 'cdb', OPS_UP);
+registerJsonCrud('/api/correlation-analyses', 'correlation_analyses', 'ca', OPS_UP);
+registerJsonCrud('/api/process-simulations', 'process_simulations', 'psim', OPS_UP);
+registerJsonCrud('/api/data-exports', 'data_exports', 'de', OPS_UP);
+// 12. 系统治理 (管理类写操作收紧 ADMIN_UP)
+registerJsonCrud('/api/system-dictionaries', 'system_dictionaries', 'sd', ADMIN_UP);
+registerJsonCrud('/api/role-permissions', 'role_permissions', 'rp', ADMIN_UP);
+registerJsonCrud('/api/bim-mappings', 'bim_mappings', 'bim', ADMIN_UP);
+registerJsonCrud('/api/sso-providers', 'sso_providers', 'sso', ADMIN_UP);
+// 13. 实验室 / 质量
+registerJsonCrud('/api/lab-records', 'lab_records', 'lr', OPS_UP);
+registerJsonCrud('/api/instrument-calibrations', 'instrument_calibrations', 'ic', OPS_UP);
+registerJsonCrud('/api/regulatory-reports', 'regulatory_reports', 'rr', OPS_UP);
+// 14. 加药 / 化学
+registerJsonCrud('/api/dosing-stations', 'dosing_stations', 'ds', OPS_UP);
+registerJsonCrud('/api/chemical-inventory', 'chemical_inventory', 'ci', OPS_UP);
+registerJsonCrud('/api/chemical-consumption', 'chemical_consumption', 'cc', OPS_UP);
+
+// 资产子资源 (ADMIN_UP)
+registerJsonAssetSub('health', 'asset_health', 'ah', ADMIN_UP);
+registerJsonAssetSub('history', 'asset_history', 'aev', ADMIN_UP);
+registerJsonAssetSub('documents', 'asset_documents', 'adoc', ADMIN_UP);
+registerJsonAssetSub('value', 'asset_value', 'aval', ADMIN_UP);
+registerJsonAssetSub('rfid', 'asset_rfid', 'arfid', ADMIN_UP);
+
+// 告警规则测试 (DB-backed；原 mock /api/alarm-rules/:id/test)
+app.post('/api/alarm-rules/:id/test', wrap(async (req, res) => {
+    if (!requireRoles(req, res, OPS_UP)) return;
+    const err = validateString(req.params.id, { required: true, max: 80, pattern: SAFE_ID_RE, label: 'id' });
+    if (err) return badRequest(res, err);
+    const { rows } = await q("SELECT data->>'threshold' AS threshold FROM app_entities WHERE resource_type='alarm_rules' AND id=$1", [req.params.id]);
+    if (!rows[0]) return res.status(404).json({ error: 'not_found' });
+    const t = Number(rows[0].threshold);
+    const threshold = Number.isFinite(t) ? t : 0;
+    const testValue = req.body && req.body.testValue !== undefined ? Number(req.body.testValue) : threshold;
+    res.json({ ruleId: req.params.id, testValue, threshold, triggered: Number.isFinite(testValue) && testValue >= threshold, evaluatedAt: new Date().toISOString(), message: 'Rule evaluation completed' });
+}));
+
+// ==========================================================================
 // API · 安全与应急
 // ==========================================================================
 app.get('/api/safety-fences', wrap(async (req, res) => {

@@ -811,3 +811,22 @@ ON CONFLICT (id) DO NOTHING;
 INSERT INTO inspection_reports (id, task_id, report_code, summary, score, generated_at) VALUES
     ('irpt-sample-001', 'it-sample-001', 'IRPT-0001', '示例：完成情况良好', 92, NOW())
 ON CONFLICT (id) DO NOTHING;
+
+-- ==========================================================================
+-- 通用 JSONB 实体 (app_entities) —— mock 长尾 O&M 子系统批量 DB 化
+-- 原 mock-api 的 ~40 个 CRUD 子系统(告警规则/能耗优化/化学库存/...+资产子资源)迁此统一表，
+-- 由 server.js registerJsonCrud / registerJsonAssetSub 工厂提供真实 CRUD。
+-- 核心域(资产/遥测/告警事件/工单/备件/巡检)仍为各自关系表；此处只承接长尾 O&M 实体。
+-- ==========================================================================
+CREATE TABLE IF NOT EXISTS app_entities (
+    id                TEXT PRIMARY KEY,
+    resource_type     TEXT NOT NULL,
+    parent_asset_code TEXT,
+    data              JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_app_entities_type ON app_entities(resource_type);
+CREATE INDEX IF NOT EXISTS idx_app_entities_type_created ON app_entities(resource_type, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_app_entities_parent ON app_entities(resource_type, parent_asset_code);
+CREATE INDEX IF NOT EXISTS idx_app_entities_data_gin ON app_entities USING GIN (data);
