@@ -29,7 +29,7 @@
 
 ## C. 数据/内容缺口（能跑，但显示假/样本数据）
 
-- **mock 子系统 → DB 迁移进行中**：原 ~60 个 mock 端点（备件/工单/巡检/碳排放/化学/SSO…）曾是内存假数据且无 DB 表。现已：① prod 默认关闭 mock-api（`ENABLE_MOCK_API` 显式才开，未实现子系统诚实 404）；② 已 DB 化 **备件(+流水)、巡检任务/轨迹/报告**；**剩余 ~56 个**待按样板逐个建表 + 真实端点。
+- **mock 子系统 → DB 迁移完成**：原 ~60 个 mock 实体端点（备件/巡检/告警规则/化学库存/碳排放/工单KPI/SSO…）已**全部 DB 化**——核心域(备件/巡检/资产/遥测/告警/工单)为各自关系表，长尾 43 个 O&M 实体经通用 JSONB 工厂落 `app_entities` 表（契约不变，前端卡片零改动）。`mock-api` 现仅剩 6 个**计算型 demo 聚合**（weather/personnel/compliance/bigscreen/cameras-ptz，非实体 CRUD，待真实数据源/SDK 接入），且 prod 默认关闭（`ENABLE_MOCK_API` 显式才开 → 未实现诚实 404）。
 - **前端「绝对防御级 Mock 拦截器」**（`web/src/main.js`）把遥测类失败请求**静默替换成 200 假数据**——已加可见「演示数据」角标 + `_demoFallback` 标记（见修复记录），但根治需对接真实数据源。
 - 能耗 / topic-layer 的 `demo-fallback`、站点总览程序化兜底、天气/人员/合规 `Math.random()`。
 - 告警**无种子**（`/api/alarms` 空列表，须等真实越限才生成）。
@@ -78,6 +78,7 @@
 | `90ca249` | **P0/P3 代码层可修复项**：① 模型转换器 fail-loud（GLB/glTF 透传；IFC/STEP/FBX 无 `CONVERTER_COMMAND` 时标 FAILED + 可操作提示，不再静默伪装 GLB）；② dev compose 端口全绑 `127.0.0.1`；③ prod 移除未用 `8083`；④ nginx `server_name` 通配 `_`（免现场改域名） | `node --check model-converter` 通过；dev/prod `compose config` VALID |
 | `b6652ac` | **开启 mock→DB 迁移**：① prod 默认关 mock-api（`ENABLE_MOCK_API=1` 显式才开 → 未实现子系统诚实 404，不再以假数据冒充真实）；② 备件库存 DB 化样板（`spare_parts`+流水表 + 真实 `/api/spare-parts` CRUD，前端契约不变） | `node --check` 通过 |
 | `7ebaf1e` | **巡检执行 DB 化**：`inspection_tasks`/`inspector_tracks`/`inspection_reports` 迁出 mock（真实 CRUD + WRITE_RULES OPS_UP）；至此**巡检域全真实**（路线/记录 + 执行层） | `node --check` 通过；无悬挂引用 |
+| `7e73337` | **mock 长尾一次性 DB 化（43 资源）**：通用 JSONB 工厂 `registerJsonCrud`/`registerJsonAssetSub` + `app_entities` 表，把原 mock 全部实体 CRUD（38 顶层 + 5 资产子资源 + alarm /test）迁出；契约不变，写操作就地 RBAC（OPS_UP/ADMIN_UP）。`mock-api` 瘦身至仅 6 个计算型 demo 端点 | `node --check` 双通过；38+5 注册计数正确；无路由冲突 |
 
 **外加本地（gitignored，不进 git）**：`deployment/.env.production` 就地修正 `WS_BROADCAST_ALL=0`、限流恢复 5/15min·100、`DEVICE_DEMO_PASSWORD=` 置空；需**重启后端**生效。
 
@@ -106,7 +107,7 @@
 - 视频：真实 RTSP/HLS/萤石流地址（当前 `demo.example.com` 占位）。【客户】
 
 **P2 · 数据与功能补齐**
-- mock→DB 迁移进行中：已迁 **备件(+流水)、巡检任务/轨迹/报告**（`b6652ac`/`7ebaf1e`，前端契约不变）；**剩余 ~56 个 mock 子系统**（化学库存/碳排放/工单KPI/SSO 等）待按样板逐个 DB 化。【开发】
+- ~~mock→DB 迁移~~ ✅ 完成：原 ~60 mock 实体端点已全部 DB 化（核心域关系表 + 长尾 43 资源经 `app_entities` JSONB 工厂，`b6652ac`/`7ebaf1e`/`7e73337`，前端契约不变）。`mock-api` 仅剩 6 个计算型 demo 聚合（weather 等，非实体），prod 默认关。【仅剩计算型聚合按需接真实源】
 - 18/19 平台菜单为 `skeleton` 卡片骨架（仅 `twin-3d` native）→ cockpit/alarms/workorder/video/energy 等功能补齐。【开发】
 - ~~topic-layer 真实路由~~ ✅ 代码已支持（用后端 `networkSegments`）；缺 `topic_layer_bindings` 拓扑数据。【客户数据】
 - ~~站点趋势 history~~ ✅ 代码已接 `/api/stations/:code/history`；缺 telemetry 历史数据。【客户数据】
