@@ -41,8 +41,8 @@
 
 - **18/19 个平台菜单是 `status:'skeleton'` 卡片骨架**，只有 `twin-3d` 是 native（`web/src/platform/platform-config.js`）。客户点 cockpit/alarms/workorder/video/energy 等都是占位网格，不是成品模块。
 - 视频/CCTV、AI 行为识别是占位。
-- topic-layer 电缆/管线/热网是 3 段固定 bbox 占位，非真实路由。
-- 站点迷你趋势图是快照占位，非历史时序。
+- topic-layer 电缆/管线/热网：**代码已支持真实路由**（`addNetwork` 优先用后端 `networkSegments`，`topic-layer-controller.js:93-96`）；仅无 `topic_layer_bindings` 数据时回退 3 段 bbox 占位 → 属**数据缺口**。
+- 站点迷你趋势图：**代码已接 `/api/stations/:code/history`**（`refreshStationHistory` → `historySeries`，`topic-layer-controller.js:331,337-343`）；仅无 telemetry 历史时回退快照占位 → 属**数据缺口**。
 - 监控告警（`monitoring/alertmanager.yml`）是示例，未接企业微信/钉钉/飞书。
 - GIS/Cesium 仅在编辑器内、依赖外部瓦片+key，离线不可用（非核心）。
 
@@ -75,6 +75,7 @@
 |------|------|------|
 | `f49baca` | **自包含多阶段镜像**：web/editor dist 在镜像内构建（多阶段 Dockerfile）；dev/prod compose 去掉 `web/dist`·`editor/dist` bind-mount（修复全新克隆 `/api/readiness` frontendDist=false 阻塞）；nginx 降为纯 TLS 反代 + 安全头；`.dockerignore` 瘦身上下文；运行端 `enabled` 默认 false（布局优先，绝不空白） | `docker compose -f docker-compose.prod.yml build backend` 通过（web/editor `vite build` + runtime 9 步全过，产物入镜像） |
 | `e61cd3b` | **就绪报告 + 代码层加固**：① 启动守卫增 `DEVICE_DEMO_PASSWORD` 强度检查；② mock 拦截器挂「演示数据」角标 + `_demoFallback` 标记；③ `.env.example` 补 `GRAFANA_ADMIN_PASSWORD` | `node --check backend/server.js` 通过；角标/守卫运行期未验（见下） |
+| `90ca249` | **P0/P3 代码层可修复项**：① 模型转换器 fail-loud（GLB/glTF 透传；IFC/STEP/FBX 无 `CONVERTER_COMMAND` 时标 FAILED + 可操作提示，不再静默伪装 GLB）；② dev compose 端口全绑 `127.0.0.1`；③ prod 移除未用 `8083`；④ nginx `server_name` 通配 `_`（免现场改域名） | `node --check model-converter` 通过；dev/prod `compose config` VALID |
 
 **外加本地（gitignored，不进 git）**：`deployment/.env.production` 就地修正 `WS_BROADCAST_ALL=0`、限流恢复 5/15min·100、`DEVICE_DEMO_PASSWORD=` 置空；需**重启后端**生效。
 
@@ -91,9 +92,9 @@
 按优先级与责任方分组（【责任方】标注）：
 
 **P0 · 上线阻断**
-- **A2 模型转换器是 no-op 桩** → 部署真实转换器并设 `CONVERTER_COMMAND`（IfcConvert / Blender 脚本，仓库未提供）。否则 IFC/STEP/FBX 上传必崩。【开发 + 现场】
-- **A3 自签证书 + `server_name=iiot.local`** → 换真实域名 + Let's Encrypt 证书，改 `server_name` 与证书路径。【现场】
-- **A4 dev compose 暴露 5432/18083/8083** → 强制 `-f docker-compose.prod.yml` 部署；用 dev compose 须防火墙封口。【现场】
+- ~~A2 静默伪装 GLB~~ ✅ 已修（`90ca249`：无转换器时 IFC/STEP/FBX 标 FAILED + 可操作提示）。**残留**：部署真实 `CONVERTER_COMMAND`（IfcConvert / Blender 脚本）仍需现场；未配则非 GLB 上传诚实 FAILED（不再静默崩）。【现场】
+- ~~A3 `server_name` 硬编码~~ ✅ 已修（`90ca249`：通配 `_`，免改域名）。**残留**：自签证书换真实域名 + Let's Encrypt（证书只能现场换）。【现场】
+- ~~A4 dev compose 端口暴露~~ ✅ 已修（`90ca249`：5432/1883/8083/18083 全绑 `127.0.0.1`）。**残留**：仍须强制 `-f docker-compose.prod.yml` 部署；prod 的 `1883` 需主机防火墙限源 IP。【现场】
 
 **P1 · 现场必配（客户/集成商）**
 - 密钥全量轮换：`JWT_SECRET` / `POSTGRES_PASSWORD` / `MQTT_PASSWORD` / `EMQX_DASHBOARD_PASSWORD` / `SEED_PASSWORD` / `GRAFANA_ADMIN_PASSWORD`。【现场】
@@ -105,11 +106,11 @@
 **P2 · 数据与功能补齐**
 - 60+ mock API 端点（备件/工单/巡检/碳排放/化学/SSO 等）内存假数据且无 DB 表 → 逐个建表或对接源系统。【开发】
 - 18/19 平台菜单为 `skeleton` 卡片骨架（仅 `twin-3d` native）→ cockpit/alarms/workorder/video/energy 等功能补齐。【开发】
-- topic-layer 电缆/管线/热网为 3 段固定 bbox 占位 → 真实路由绑定。【开发 + 客户】
-- 站点趋势图为快照占位 → 接 history 时序。【开发】
+- ~~topic-layer 真实路由~~ ✅ 代码已支持（用后端 `networkSegments`）；缺 `topic_layer_bindings` 拓扑数据。【客户数据】
+- ~~站点趋势 history~~ ✅ 代码已接 `/api/stations/:code/history`；缺 telemetry 历史数据。【客户数据】
 - 监控告警 `alertmanager.yml` 为示例 → 接企业微信/钉钉/飞书。【现场】
 
 **P3 · 加固残留**
 - Grafana `GRAFANA_ADMIN_PASSWORD` 首启设置（已进 `.env.example`，需现场填值）。【现场】
-- MQTT `1883`/`8083` 在 prod 仍绑 0.0.0.0 → 限源 IP / 删 `8083`。【现场】
+- ~~prod 移除 `8083`~~ ✅ 已修（`90ca249`）。**残留**：prod `1883` 仍需主机防火墙限源 IP。【现场】
 - GIS/Cesium 仅编辑器内、依赖外部瓦片 + key，离线不可用（非核心）。【按需】
