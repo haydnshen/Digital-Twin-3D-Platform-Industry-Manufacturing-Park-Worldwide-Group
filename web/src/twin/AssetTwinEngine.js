@@ -450,6 +450,40 @@ export function createAssetTwinEngine(opts = {}) {
     return new THREE.Vector3();
   }
 
+  // ---------- LOD：距离门控加载精模（骨架） ----------
+  // 相机远离时保持占位/批处理实例，靠近阈值才异步加载 GLB，避免海量精模一次性拉爆带宽/显存。
+  let lodCamera = null;
+  let lodEnabled = true;
+  let lodTick = 0;
+  const LOD_LOAD_DIST = 60;             // 米：相机距离小于此值才加载精模
+  const pendingOverrides = new Map();    // uid -> url（等待相机靠近再加载）
+
+  function setCamera(cam) { lodCamera = cam; }
+  function setLodEnabled(v) { lodEnabled = !!v; }
+
+  function requestOverride(uid, url) {
+    if (!lodEnabled || !lodCamera) return loadOverride(uid, url); // 关闭 LOD 或无相机：直接加载
+    const d = resolveAsset(uid);
+    if (!d) return Promise.resolve(false);
+    const dist = lodCamera.position.distanceTo(deviceWorldPos(d));
+    if (dist <= LOD_LOAD_DIST) return loadOverride(uid, url);
+    pendingOverrides.set(uid, url); // 太远：挂起，updateLod 靠近后再加载
+    return Promise.resolve(false);
+  }
+
+  function updateLod() {
+    if (!lodEnabled || !lodCamera || !pendingOverrides.size) return;
+    for (const [uid, url] of pendingOverrides) {
+      const d = resolveAsset(uid);
+      if (!d) { pendingOverrides.delete(uid); continue; }
+      const dist = lodCamera.position.distanceTo(deviceWorldPos(d));
+      if (dist <= LOD_LOAD_DIST) {
+        pendingOverrides.delete(uid);
+        loadOverride(uid, url);
+      }
+    }
+  }
+
   // ---------- 数据层：传感器流 ----------
   /**
    * 物联网数据推入：写 userData.live_data；越阈值/ALARM 级 → 触发告警可视化。
@@ -485,6 +519,8 @@ export function createAssetTwinEngine(opts = {}) {
   function clearAlarms() { pulses.clear(); }
 
   function update(tMs) {
+    // LOD：节流检查（约每 500ms 一次，lodTick 与帧率绑定）
+    if (lodTick++ % 30 === 0) updateLod();
     if (!pulses.size) return;
     const k = (Math.sin(tMs * 0.008) + 1) / 2;
     const c = new THREE.Color(ALARM_COLOR).multiplyScalar(0.4 + k * 0.6);
@@ -546,7 +582,7 @@ export function createAssetTwinEngine(opts = {}) {
   }
 
   /** 运行时往任意对象注入模型 URL(覆盖占位)。 */
-  async function injectModel(uid, url) { return loadOverride(uid, url); }
+  async function injectModel(uid, url) { return requestOverride(uid, url); }
 
   /** 切换静态底图整体可见性(便于只看覆盖层)。 */
   function setBaseVisibility(on) { if (root) root.visible = on; }
@@ -566,6 +602,7 @@ export function createAssetTwinEngine(opts = {}) {
   const api = {
     build, attach, focusBuilding, focusFloor, getBuildingBbox,
     resolveAsset, loadOverride, injectModel, bindAsset, setBaseVisibility,
+    setCamera, setLodEnabled, requestOverride,
     updateSensorStreams, clearAlarms,
     toggleThematicLayer, update, dispose,
     USER_TO_CANONICAL, CANONICAL_TO_USER,

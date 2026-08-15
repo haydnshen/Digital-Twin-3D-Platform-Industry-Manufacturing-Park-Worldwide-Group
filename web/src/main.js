@@ -133,6 +133,7 @@ if (_cadOn && _cadManifest) {
   try {
     const { createAssetTwinEngine } = await import('./twin/AssetTwinEngine.js');
     twinEngine = createAssetTwinEngine({ scene, renderer });
+    twinEngine.setCamera(camera); // LOD：把相机引用交给引擎做距离门控加载
     const _cadEnv = await twinEngine.build();
     scene.remove(env.group);
     if (env.batched) scene.remove(env.batched);
