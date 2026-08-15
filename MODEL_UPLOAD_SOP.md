@@ -1,108 +1,73 @@
-# Model Upload And Manual Placement SOP
+# 模型交付与上传 SOP（仅 GLB/glTF 直传）
 
-This project supports two deployment paths for 3D model files.
+> 运行时已移除自动模型转换。此前 IFC/STEP/FBX 在服务端 worker 中被「伪转换」成改名 `.glb`，
+> 导致观众端加载必崩（静默故障）。自本版起，平台**只接受 Web 原生可渲染的 glTF 2.0 容器格式（.glb / .gltf）**，
+> 一切格式转换一律在**交付端离线完成**后上传成品。
 
-## A. Platform Upload Path
+## 1. 原则
 
-Use the frontend `上传模型` modal.
+- 上传入口只接受 `.glb` / `.gltf`，其余格式（IFC/STEP/FBX/OBJ/ZIP）直接 `415` 拒绝。
+- 上传时校验 glTF/GLB 载荷头（GLB magic `glTF` / glTF JSON 起始），伪造扩展名会被拒绝。
+- glTF 是 Khronos 的 Web 3D 事实标准，Blender/IfcOpenShell 等专业工具原生导出，交付端转换是行业惯例。
 
-1. Log in with an account that has `ADMIN` or `SUPER_ADMIN` permission.
-2. Open `模型迭代 -> 上传模型`.
-3. Choose a model file.
-4. Fill `目标槽位 assetCode`.
-   - Example: `SUBSTATION-01`, `HEAT-EX-01`, `AIR-STATION-01`, `CHILLER-01`, or a runtime building/device slot.
-5. Click `确认提交转换`.
-6. Backend stores the file under:
-   - `backend/storage/model-uploads/{siteCode}/{assetCode}/{uploadId}/`
-7. Backend creates a `model_versions` record.
+## 2. 离线转换（交付端，一次性）
 
-Supported upload extensions:
+| 源格式 | 推荐工具 | 命令示例 |
+|---|---|---|
+| IFC / BIM | IfcOpenShell (`IfcConvert`) | `IfcConvert input.ifc output.glb` |
+| FBX / OBJ / 通用 | Blender（glTF 2.0 导出） | 文件 → 导出 → glTF 2.0 (.glb) |
+| 压缩 / 优化 | gltf-transform / gltfpack | `gltf-transform optimize in.glb out.glb --compress draco` |
 
-- Directly usable: `.glb`, `.gltf`
-- Conversion queue placeholder: `.ifc`, `.step`, `.stp`, `.fbx`, `.obj`, `.zip`
+转换后务必在浏览器 Three.js 场景验证几何、材质、坐标与单位（米）正确后再上传。
 
-Status meaning:
+## 3. 上传路径
 
-- `CONVERTED`: file is already GLB/GLTF and can be referenced immediately.
-- `QUEUED_FOR_CONVERSION`: file is safely stored, but a real conversion worker is still required.
-
-Public model URI format:
-
-- `/uploaded-models/{siteCode}/{assetCode}/{uploadId}/{filename}`
-
-The upload API is:
+### A. 平台单文件上传（绑定到资产）
 
 ```http
-POST /api/model-uploads?filename=model.glb&siteCode=SITE-EAST-01&assetCode=SUBSTATION-01
+POST /api/model-uploads?assetCode=SUBSTATION-01&siteCode=SITE-EAST-01
 Content-Type: application/octet-stream
 Authorization: Bearer <token>
+# body = .glb 二进制
 ```
 
-## B. Manual Site Placement Path
+- 成功后自动创建 `model_versions` 记录（`status='CONVERTED'`），并绑定 `assets.model_ref`。
+- 公开 URI：`/uploaded-models/{siteCode}/{assetCode}/{uploadId}/{filename}`。
 
-Use this when a site engineer must place files without using the upload UI.
+### B. 批量绑定（UAIR 映射，适合园区级分批交付）
 
-1. Put model files under the controlled project directory:
-   - `backend/storage/model-uploads/manual/{assetCode}/{version}/`
-2. Do not place files outside the project directory.
-3. Use safe filenames:
-   - letters, numbers, `-`, `_`, `.`
-   - avoid spaces and Chinese punctuation in filenames
-4. Use `/uploaded-models/...` as the frontend-visible URI.
+先上传 GLB（或经对象存储/CDN 分发），再一次性把 `assetCode → modelRef` 映射写入：
 
-Example:
+```http
+POST /api/models/bind
+Authorization: Bearer <token>
+Content-Type: application/json
 
-```text
-backend/storage/model-uploads/manual/SUBSTATION-01/v2026-06/substation.glb
-/uploaded-models/manual/SUBSTATION-01/v2026-06/substation.glb
+{
+  "bindings": [
+    { "assetCode": "SUBSTATION-01", "modelRef": "/uploaded-models/SITE-EAST-01/SUBSTATION-01/upload-xxx/substation.glb" },
+    { "assetCode": "CHILLER-01", "modelRef": "/models/suzhou_campus/main_plant/floor_11/chiller.glb" }
+  ]
+}
 ```
 
-Then insert or update `model_versions`:
+- `modelRef` 仅允许 `/uploaded-models/...`、`/models/...` 或 `http(s)://` URI。
+- 绑定后前端 `loadOverride` 优先用后端 `model_ref`，3D 拾取、告警高亮、传感器槽位即命中真实精模。
 
-```sql
-INSERT INTO model_versions
-  (id, asset_code, slot_ref, model_ref, file_uri, file_format, version_label, status, metadata)
-VALUES
-  ('model-substation-manual-v2026-06', 'SUBSTATION-01', 'SUBSTATION-01',
-   '/uploaded-models/manual/SUBSTATION-01/v2026-06/substation.glb',
-   '/uploaded-models/manual/SUBSTATION-01/v2026-06/substation.glb',
-   'glb', 'manual-v2026-06', 'CONVERTED',
-   '{"source":"manual-placement"}'::jsonb)
-ON CONFLICT (id) DO UPDATE SET
-  model_ref=EXCLUDED.model_ref,
-  file_uri=EXCLUDED.file_uri,
-  status=EXCLUDED.status,
-  updated_at=NOW();
-```
+## 4. glTF 优化建议
 
-Optionally update the asset reference:
+- 网格压缩：Draco（前端已内置 DRACOLoader）或 meshopt。
+- 纹理：KTX2/Basis（前端已内置 KTX2Loader），避免超大 PNG/JPG。
+- LOD：近/中/远三级，最远级可复用程序化切片兜底。
+- 单文件建议 < 50MB，超大模型按楼宇/设备拆分上传。
 
-```sql
-UPDATE assets
-SET model_ref='/uploaded-models/manual/SUBSTATION-01/v2026-06/substation.glb',
-    parameters = parameters || '{"slotBinding":{"slotRef":"SUBSTATION-01","modelRef":"/uploaded-models/manual/SUBSTATION-01/v2026-06/substation.glb"}}'::jsonb,
-    updated_at=NOW()
-WHERE asset_code='SUBSTATION-01';
-```
+## 5. 验证
 
-## C. Verification
+1. `GET /api/model-versions?assetCode=SUBSTATION-01` → `status=CONVERTED`、`file_available=true`。
+2. 浏览器打开 `/uploaded-models/.../model.glb` 应能下载。
+3. 前端 `twin-3d` 中确认精模替换占位、可拾取、告警可高亮。
+4. `GET /api/readiness` → `checks.storageMode` 为 `s3`（启用对象存储）或 `local`。
 
-1. Open:
-   - `/api/model-versions?assetCode=SUBSTATION-01`
-2. Confirm:
-   - `status` is `CONVERTED`
-   - `file_available` is `true`
-3. Open the public URI in browser:
-   - `/uploaded-models/.../model.glb`
-4. Open the frontend station modal and confirm the model reference is visible or preview-ready.
+## 6. 存储
 
-## D. Future Conversion Worker Hook
-
-Current conversion is a placeholder. For production conversion, connect one of:
-
-- Blender batch conversion
-- IfcConvert
-- Vendor lightweight model service
-- Object storage event callback
-
-The worker should update `model_versions.status` from `QUEUED_FOR_CONVERSION` to `CONVERTED` or `FAILED`, and set `model_ref` / `file_uri` to the converted GLB/GLTF output.
+- 默认本地卷（`model-uploads`）；生产建议启用对象存储（S3/MinIO/OSS），见 `.env.example` 的 `S3_*` 变量。

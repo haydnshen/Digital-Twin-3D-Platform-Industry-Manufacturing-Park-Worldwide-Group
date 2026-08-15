@@ -47,11 +47,11 @@ docker compose -f docker-compose.monitoring.yml up -d
 2. 使用强随机 `JWT_SECRET`：`node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`
 3. 重启后端容器
 
-### ModelConversionFailing
+### ModelUploadRejected（模型上传被拒）
 
-1. 查看 model-converter 日志：`docker logs iiot_model_converter`
-2. 检查 `model_versions` 中 `status='FAILED'` 的记录与 metadata.conversionError
-3. 确认 `CONVERTER_COMMAND` 在真实生产镜像中可用（IfcConvert/Blender 等）
+1. 平台仅接受 GLB/glTF 直传，其余格式（IFC/STEP/FBX 等）会返回 `415`。确认供应商按 `MODEL_UPLOAD_SOP.md` 离线转换后再上传。
+2. 检查上传文件是否为合法 glTF：GLB 需以 magic `glTF` 开头，glTF 需为 JSON。伪造扩展名会被拒绝。
+3. 检查 `/api/readiness` 的 `checks.storageMode`（`local` 或 `s3`），确认存储适配器可用。
 
 ## 建议日常巡检
 

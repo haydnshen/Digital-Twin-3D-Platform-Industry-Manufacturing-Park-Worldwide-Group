@@ -186,6 +186,26 @@ EXCEPTION WHEN OTHERS THEN
     RAISE NOTICE 'TimescaleDB continuous aggregate setup skipped: %', SQLERRM;
 END $$;
 
+-- 压缩策略（可选加速，安全）：7 天前的 chunk 自动列式压缩，不删数据。
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'timescaledb')
+       AND EXISTS (SELECT 1 FROM timescaledb_information.hypertables WHERE hypertable_name = 'telemetry_data')
+       AND NOT EXISTS (SELECT 1 FROM timescaledb_information.jobs WHERE proc_name = 'policy_compression' AND hypertable_name = 'telemetry_data')
+    THEN
+        ALTER TABLE telemetry_data SET (
+            timescaledb.compress,
+            timescaledb.compress_segmentby = 'asset_code'
+        );
+        PERFORM add_compression_policy('telemetry_data', INTERVAL '7 days', if_not_exists => TRUE);
+    END IF;
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'TimescaleDB compression setup skipped: %', SQLERRM;
+END $$;
+
+-- 时序保留策略（按需启用，会删除过期数据）：确认数据生命周期后手动执行，示例保留 1 年：
+--   SELECT add_retention_policy('telemetry_data', INTERVAL '365 days');
+
 -- 6) 告警事件 ---------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS alarm_events (
     id             TEXT PRIMARY KEY,
@@ -283,7 +303,7 @@ ALTER TABLE model_versions ADD COLUMN IF NOT EXISTS checksum_sha256 TEXT;
 CREATE INDEX IF NOT EXISTS idx_model_versions_asset  ON model_versions(asset_code, status);
 CREATE INDEX IF NOT EXISTS idx_model_versions_pkg    ON model_versions(supplier_package_id);
 COMMENT ON COLUMN model_versions.status IS
-    'Model lifecycle: UPLOADED / QUEUED_FOR_CONVERSION / CONVERTING / CONVERTED / FAILED / BOUND / APPROVED. APPROVED is kept for legacy supplier-package records.';
+    'Model lifecycle: UPLOADED / CONVERTED (GLB 直传即就绪) / BOUND / APPROVED. 运行时转换已移除(见 MODEL_UPLOAD_SOP.md)，IFC/STEP/FBX 须离线转 GLB 后上传。';
 COMMENT ON COLUMN model_versions.file_uri IS
     'Public or object-storage URI. Local upload API exposes files as /uploaded-models/{siteCode}/{assetCode}/{uploadId}/{filename}.';
 

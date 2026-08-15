@@ -256,7 +256,7 @@ const WRITE_RULES = [
     { test: (m, p) => ['POST','PATCH','PUT','DELETE'].includes(m) && /^\/points(\/|$)/.test(p), roles: ADMIN_UP },
     { test: (m, p) => ['POST','PATCH','PUT','DELETE'].includes(m) && /^\/edge-gateways(\/|$)/.test(p), roles: ADMIN_UP },
     { test: (m, p) => ['POST','PATCH','PUT'].includes(m) && /^\/supplier-packages(\/|$)/.test(p), roles: ADMIN_UP },
-    { test: (m, p) => ['POST','PATCH','PUT'].includes(m) && /^\/(model-uploads|model-versions)(\/|$)/.test(p), roles: ADMIN_UP },
+    { test: (m, p) => ['POST','PATCH','PUT'].includes(m) && /^\/(model-uploads|model-versions|models)(\/|$)/.test(p), roles: ADMIN_UP },
     { test: (m, p) => ['POST','PATCH','PUT','DELETE'].includes(m) && /^\/view-presets(\/|$)/.test(p), roles: ADMIN_UP },
     { test: (m, p) => ['POST','PATCH','PUT','DELETE'].includes(m) && /^\/scene-annotations(\/|$)/.test(p), roles: OPS_UP },
     { test: (m, p) => ['POST','PATCH','PUT','DELETE'].includes(m) && /^\/inspection-routes(\/|$)/.test(p), roles: OPS_UP },
@@ -1338,27 +1338,27 @@ app.get('/api/model-versions', wrap(async (req, res) => {
     res.json({ items: rows.map((r) => ({ ...r, file_available: modelFileAvailable(r.file_uri || r.model_ref) })), total, limit, offset });
 }));
 
-// 重试失败的模型转换（重新入队）
-app.patch('/api/model-versions/:id/retry-conversion', wrap(async (req, res) => {
-    const err = validateString(req.params.id, { required: true, max: 80, pattern: SAFE_ID_RE, label: 'id' });
-    if (err) return badRequest(res, err);
-    const { rows } = await q(`
-        UPDATE model_versions
-        SET status = 'QUEUED_FOR_CONVERSION',
-            metadata = metadata || $1::jsonb,
-            updated_at = NOW()
-        WHERE id = $2 AND status IN ('FAILED', 'QUEUED_FOR_CONVERSION')
-        RETURNING *
-    `, [JSON.stringify({ retriedAt: new Date().toISOString(), retriedBy: req.user?.username || req.user?.sub || null }), req.params.id]);
-    if (!rows[0]) return res.status(404).json({ error: 'not_found_or_not_retryable' });
-    await q(`INSERT INTO audit_log (entity_type, entity_id, action, actor, detail) VALUES ('model_version', $1, 'RETRY_CONVERSION', $2, $3)`,
-        [rows[0].id, req.user?.username || req.user?.sub || null, JSON.stringify({ status: rows[0].status })]);
-    res.json({ modelVersion: rows[0] });
-}));
+// 运行时模型转换已移除（详见 MODEL_UPLOAD_SOP.md）：IFC/STEP/FBX 等须离线转 GLB 后上传。
+// 原 retry-conversion 端点随转换 worker 一并废弃，此处仅保留变更说明。
 
+// 仅接受 Web 原生可渲染的 glTF 容器格式。IFC/STEP/FBX/OBJ/ZIP 等须由供应商
+// 在交付管线离线转换为 GLB 后上传（见 MODEL_UPLOAD_SOP.md）；运行时不再自动转换。
 const DIRECT_MODEL_FORMATS = new Set(['glb', 'gltf']);
-const CONVERSION_MODEL_FORMATS = new Set(['ifc', 'step', 'stp', 'fbx', 'obj', 'zip']);
-const ALLOWED_MODEL_FORMATS = new Set([...DIRECT_MODEL_FORMATS, ...CONVERSION_MODEL_FORMATS]);
+const ALLOWED_MODEL_FORMATS = new Set([...DIRECT_MODEL_FORMATS]);
+
+// glTF/GLB 载荷头校验：扩展名可伪造，须校验魔数/JSON 起始，fail-fast 拒绝坏文件。
+function isValidGltfPayload(buf, ext) {
+    if (!buf || buf.length < 4) return false;
+    if (ext === 'glb') {
+        // glb 头 12 字节：magic=0x46546C67 ('glTF')
+        return buf.length >= 12 && buf.readUInt32LE(0) === 0x46546C67;
+    }
+    if (ext === 'gltf') {
+        const head = buf.slice(0, 256).toString('utf8').replace(/^\uFEFF/, '').trimStart();
+        return head.startsWith('{') || head.startsWith('[');
+    }
+    return false;
+}
 
 function cleanPathPart(value, fallback = 'unknown') {
     const s = String(value || '').trim()
@@ -1414,7 +1414,7 @@ function handleModelUpload(req, res) {
         modelUploadMulter(req, res, (err) => {
             if (err) {
                 if (err.code === 'LIMIT_FILE_SIZE') return reject({ status: 413, message: 'file_too_large' });
-                if (err.message?.startsWith('unsupported_model_format')) return reject({ status: 400, message: err.message });
+                if (err.message?.startsWith('unsupported_model_format')) return reject({ status: 415, message: err.message });
                 return reject({ status: 400, message: err.message });
             }
             resolve();
@@ -1448,6 +1448,14 @@ app.post('/api/model-uploads',
 
         // 通过存储适配器持久化（本地 或 S3/MinIO）
         const fileBuffer = fs.readFileSync(uploaded.path);
+        // fail-fast：扩展名为 glb/gltf 但载荷头不合法则拒绝，避免观众端加载必崩。
+        if (!isValidGltfPayload(fileBuffer, fileFormat)) {
+            try { fs.unlinkSync(uploaded.path); } catch { /* ignore */ }
+            return res.status(415).json({
+                error: 'invalid_gltf_payload',
+                message: '文件内容不是合法的 glTF/GLB。请用 Blender/IfcOpenShell 等工具导出标准 GLB 后重新上传（见 MODEL_UPLOAD_SOP.md）。',
+            });
+        }
         const checksum = crypto.createHash('sha256').update(fileBuffer).digest('hex');
         const saveResult = await saveUploadedModel({
             uploadRoot: modelUploadRoot,
@@ -1456,10 +1464,9 @@ app.post('/api/model-uploads',
             contentType: uploaded.mimetype,
         });
         const fileUri = saveResult.uri;
-        const direct = DIRECT_MODEL_FORMATS.has(fileFormat);
-        const status = direct ? 'CONVERTED' : 'QUEUED_FOR_CONVERSION';
-        const modelRef = direct ? fileUri : `conversion-pending:${fileUri}`;
-        const versionLabel = `${status.toLowerCase()}-${new Date().toISOString().slice(0, 10)}`;
+        const status = 'CONVERTED'; // 直传即视为已就绪（历史状态名保留，语义=可被引用）
+        const modelRef = fileUri;
+        const versionLabel = `ready-${new Date().toISOString().slice(0, 10)}`;
         const metadata = {
             source: 'model-upload-api',
             originalName,
@@ -1468,9 +1475,7 @@ app.post('/api/model-uploads',
             vendorName: vendorName || null,
             modelType: modelType || null,
             versionNote: versionNote || null,
-            conversion: direct
-                ? { required: false, message: 'Direct glTF/GLB model uploaded and can be referenced immediately.' }
-                : { required: true, status: 'TODO', message: 'Conversion worker placeholder. Connect Blender/IfcConvert/vendor service later.' },
+            conversion: { required: false, message: 'GLB/glTF uploaded directly; runtime conversion intentionally removed.' },
         };
 
         const inserted = (await q(`
@@ -1510,6 +1515,26 @@ app.post('/api/model-uploads',
         res.status(201).json({ modelVersion: { ...inserted, file_available: modelFileAvailable(fileUri) } });
     }));
 
+// 批量模型绑定（UAIR 映射骨架）：把已上传/交付的 GLB 路径批量绑定到资产，
+// 供 3D 拾取、告警高亮、槽位绑定命中真实精模。body: { bindings: [{assetCode, modelRef}] }
+app.post('/api/models/bind', wrap(async (req, res) => {
+    const bindings = Array.isArray(req.body?.bindings) ? req.body.bindings : [];
+    if (!bindings.length || bindings.length > 5000) return res.status(400).json({ error: 'bindings_required', message: 'body.bindings 需为 1~5000 条 [{assetCode, modelRef}]' });
+    const results = { bound: 0, missingAsset: 0, invalidRef: 0, errors: [] };
+    for (const b of bindings) {
+        const assetCode = String(b?.assetCode || '').trim();
+        const modelRef = String(b?.modelRef || '').trim();
+        if (!assetCode || !modelRef) { results.invalidRef++; continue; }
+        // modelRef 仅允许站内路径或 http(s) URI，防路径注入/外链
+        if (!/^(https?:\/\/|\/(uploaded-models|models)\/)/.test(modelRef)) { results.invalidRef++; results.errors.push({ assetCode, reason: 'modelRef 必须为 /uploaded-models/...、/models/... 或 http(s) URI' }); continue; }
+        const { rowCount } = await q(`UPDATE assets SET model_ref=$1, parameters = parameters || $2::jsonb, updated_at=NOW() WHERE asset_code=$3`, [modelRef, JSON.stringify({ slotBinding: { slotRef: assetCode, modelRef } }), assetCode]);
+        if (rowCount === 0) results.missingAsset++;
+        else results.bound++;
+    }
+    await q(`INSERT INTO audit_log (entity_type, entity_id, action, actor, detail) VALUES ('model_binding', 'batch', 'BIND_MODELS', $1, $2)`, [req.user?.username || req.user?.sub || null, JSON.stringify(results)]);
+    res.json(results);
+}));
+
 app.get('/api/readiness', wrap(async (req, res) => {
     const checks = {};
     try {
@@ -1522,6 +1547,7 @@ app.get('/api/readiness', wrap(async (req, res) => {
             q('SELECT COUNT(*)::int AS n FROM users'),
         ]);
         checks.database = true;
+        checks.storageMode = useObjectStorage() ? 's3' : 'local';
         checks.sites = sites.rows[0].n;
         checks.assets = assets.rows[0].n;
         checks.telemetry24h = telemetry.rows[0].n;
@@ -1566,7 +1592,7 @@ app.get('/api/readiness', wrap(async (req, res) => {
         mode: ready ? 'deployable-demo' : 'incomplete',
         checks,
         next: ready
-            ? ['Connect real gateways or import customer telemetry when available.', 'Replace demo model file refs with converted GLB/IFC outputs.', 'Replace buffered upload MVP with streaming upload before large BIM/IFC production use.']
+            ? ['Connect real gateways or import customer telemetry when available.', 'Upload supplier-authored GLB models and bind them to assets.', 'Replace buffered upload MVP with streaming upload before large GLB production use.']
             : ['Run database init.sql.', 'Build frontend dist.', 'Import assets/topic bindings/telemetry or enable offline seed.', 'Set NODE_ENV=production for deployment so demo public GETs default closed.'],
     });
 }));

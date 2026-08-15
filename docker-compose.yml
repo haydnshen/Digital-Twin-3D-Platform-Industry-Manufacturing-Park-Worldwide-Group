@@ -147,32 +147,6 @@ services:
     networks:
       - iiot_net
 
-  # ==========================================
-  # 模型转换 Worker (IFC/STEP/FBX/OBJ/ZIP -> GLB)
-  # ==========================================
-  model-converter:
-    build: ./model-converter
-    container_name: iiot_model_converter
-    environment:
-      - PGHOST=${PGHOST}
-      - PGPORT=${PGPORT}
-      - PGDATABASE=${PGDATABASE}
-      - PGUSER=${PGUSER}
-      - PGPASSWORD=${PGPASSWORD}
-      - MODEL_UPLOAD_ROOT=${MODEL_UPLOAD_ROOT:-/app/storage/model-uploads}
-      - CONVERTER_COMMAND=${CONVERTER_COMMAND}
-      - CONVERTER_POLL_MS=${CONVERTER_POLL_MS:-5000}
-      - CONVERTER_PARALLEL=${CONVERTER_PARALLEL:-1}
-    volumes:
-      - model-uploads:${MODEL_UPLOAD_ROOT:-/app/storage/model-uploads}
-      - ./db:/app/db:ro
-    depends_on:
-      postgres:
-        condition: service_healthy
-    restart: unless-stopped
-    networks:
-      - iiot_net
-
 volumes:
   pgdata:
   emqxdata:
