@@ -50,7 +50,24 @@ export async function renderCard(card, context = {}) {
     if (canvasWrap) renderScenePreview(canvasWrap, context.site, context.scene);
     el.addEventListener('click', () => context.navigate?.('twin-3d'));
   } else if (card.type === 'stationLink') {
+    // 站房入口：点击跳转三维页 + 对应专题图层 + 打开站房详情
+    const STATION_MAP = {
+      '空压机站': { code: 'AIR-STATION-01', kind: 'air-compressor-station', layer: 'ENERGY' },
+      '制冷机站': { code: 'CHILLER-01', kind: 'chiller-station', layer: 'ENERGY' },
+      '变电站': { code: 'SUBSTATION-01', kind: 'substation', layer: 'ELECTRICAL' },
+      '总变电站': { code: 'SUBSTATION-01', kind: 'substation', layer: 'ELECTRICAL' },
+      '换热站': { code: 'HEAT-EX-01', kind: 'thermal-station', layer: 'THERMAL' },
+    };
     el.innerHTML = `<header><h4>${title}</h4><span>drill</span></header><div class="platform-station-links">${data.items.map((item) => `<button type="button">${escapeHtml(item)}</button>`).join('')}</div><p>${sub}</p>${errNote}`;
+    el.querySelectorAll('.platform-station-links button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const name = btn.textContent.trim();
+        const s = STATION_MAP[name];
+        if (!s) return;
+        context.navigate?.('twin-3d');                               // 1) 切到三维页
+        window.__focusStation?.(s.layer, name, s.kind, s.code);      // 2) 切专题图层 + 打开站房
+      });
+    });
   } else if (card.type === 'assetDetail') {
     const itemsHtml = (data.items || []).map((it) => `<dd>${escapeHtml(it)}</dd>`).join('');
     el.innerHTML = `<header><h4>${title}</h4><span>asset</span></header><dl class="platform-asset-dl"><dt>对象</dt><dd>${escapeHtml(card.config?.assetCode || context.assetCode || 'AUTO')}</dd><dt>状态</dt><dd>${escapeHtml(data.value)}</dd>${itemsHtml ? `<dt>量测</dt>${itemsHtml}` : ''}</dl><p>${sub}</p>${errNote}`;

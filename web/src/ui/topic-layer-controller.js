@@ -300,6 +300,8 @@ export function createTopicLayerController({ scene, getEnv, getBbox, getSite, ge
     modal.hidden = false;
     if (code) refreshStationModal(code, def);
   }
+  // 暴露给平台卡片（stationLink 站房入口）调用：打开站房详情
+  window.__openStationModal = openStationModal;
 
   async function refreshStationModal(code, fallbackDef) {
     try {

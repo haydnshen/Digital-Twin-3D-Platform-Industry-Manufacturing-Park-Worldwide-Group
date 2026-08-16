@@ -1326,6 +1326,13 @@ window.__toggleXray = () => {
   const active = xrayController.toggle(0.35);
   showToast(active ? 'X-Ray 透视已开启' : 'X-Ray 透视已关闭');
 };
+// 站房入口卡片（stationLink）跳转：切专题图层 + 打开站房详情
+window.__focusStation = (layerCode, name, kind, code) => {
+  topicLayers?.setLayer(layerCode, true);
+  const _u = twinEngine?.CANONICAL_TO_USER?.[layerCode];
+  if (_u) twinEngine.toggleThematicLayer(_u, true);
+  window.__openStationModal?.(name, kind, code);
+};
 
 // 数据大屏模式：轮播平台页面
 initBigScreenMode();
