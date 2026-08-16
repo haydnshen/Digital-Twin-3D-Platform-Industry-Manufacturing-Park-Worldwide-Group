@@ -31,6 +31,17 @@ export async function login(apiBase, username, password) {
   return data;
 }
 
+export async function register(apiBase, { username, password, displayName }) {
+  const res = await fetch(`${apiBase}/api/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password, displayName }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.message || data.error || `register failed: ${res.status}`);
+  return data;
+}
+
 export function logout() {
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(USER_KEY);

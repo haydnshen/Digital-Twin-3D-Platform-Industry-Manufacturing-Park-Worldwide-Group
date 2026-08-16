@@ -24,7 +24,7 @@ import { createXrayMaterial } from './materials/xrayMaterial.js';
 import { FactoryCoreSchema } from './data/schema.js';
 import { initUploadEntry } from './ui/upload.js';
 import { createDataClient, fetchAssets, saveAssetSlotBinding, saveSupplierPackage, fetchSupplierPackages, updateSupplierPackageStatus, fetchModelVersions, fetchReadiness, uploadModelFile, apiBase, fetchObjectStatus } from './data/data-client.js';
-import { getAuthUser, login } from './data/auth-client.js';
+import { getAuthUser, login, register, logout } from './data/auth-client.js';
 import { buildFromAssetTree } from './levels/from-asset-tree.js';
 import { getSiteRuntime, initOverview } from './ui/overview.js';
 import { createTopicLayerController } from './ui/topic-layer-controller.js';
@@ -37,7 +37,48 @@ import { showPlatformModal } from './ui/modal.js';
 import { FactoryCoreSchema as Schema } from './data/schema.js';
 import { DEMO_SITE_DIRECTORY, buildSceneGeoJson, getSiteScene } from './data/site-scenes.js';
 import { initPlatformShell } from './platform/platform-shell.js';
-import { wireVendorPlatform } from './platform/vendor-platform-wiring.js';
+
+// ── 登录/注册门禁（强制登录）──
+(function initAuthGate() {
+  const gate = document.getElementById('auth-gate');
+  if (!gate) return;
+  const status = document.getElementById('auth-status');
+  const tabs = gate.querySelectorAll('[data-auth-mode]');
+  const switchTab = (mode) => {
+    tabs.forEach((t) => t.classList.toggle('active', t.dataset.authMode === mode));
+    const loginForm = document.getElementById('auth-form-login');
+    const regForm = document.getElementById('auth-form-register');
+    if (loginForm) loginForm.hidden = mode !== 'login';
+    if (regForm) regForm.hidden = mode !== 'register';
+  };
+  tabs.forEach((tab) => tab.addEventListener('click', () => switchTab(tab.dataset.authMode)));
+  document.getElementById('auth-login-submit')?.addEventListener('click', async () => {
+    const username = document.getElementById('auth-login-user')?.value.trim();
+    const password = document.getElementById('auth-login-pass')?.value || '';
+    if (!username || !password) { if (status) status.textContent = '请输入用户名和密码。'; return; }
+    try {
+      await login(apiBase(), username, password);
+      location.reload();
+    } catch (err) {
+      if (status) status.textContent = `登录失败：${err.message}`;
+    }
+  });
+  document.getElementById('auth-reg-submit')?.addEventListener('click', async () => {
+    const username = document.getElementById('auth-reg-user')?.value.trim();
+    const password = document.getElementById('auth-reg-pass')?.value || '';
+    const displayName = document.getElementById('auth-reg-name')?.value.trim();
+    if (!username || password.length < 8) { if (status) status.textContent = '用户名必填，密码至少 8 位。'; return; }
+    try {
+      await register(apiBase(), { username, password, displayName });
+      if (status) status.textContent = '注册成功，请登录。';
+      const userInput = document.getElementById('auth-login-user');
+      if (userInput) userInput.value = username;
+      switchTab('login');
+    } catch (err) {
+      if (status) status.textContent = `注册失败：${err.message}`;
+    }
+  });
+})();
 
 const canvas = document.getElementById('gfx');
 const stageEl = document.getElementById('stage');
@@ -700,11 +741,8 @@ function bindAuthAndSupplierModals() {
   bindClose('supplier-modal', 'supplier-close');
   bindClose('readiness-modal', 'readiness-close');
   document.getElementById('open-login')?.addEventListener('click', () => {
-    const modal = document.getElementById('login-modal');
-    const status = document.getElementById('login-status');
-    const user = getAuthUser();
-    if (status) status.textContent = user ? `已登录：${user.username || user.displayName || user.role}` : '未登录。';
-    if (modal) modal.hidden = false;
+    logout();
+    location.reload();
   });
   document.getElementById('login-submit')?.addEventListener('click', async () => {
     const status = document.getElementById('login-status');
@@ -1226,13 +1264,9 @@ const platformShell = initPlatformShell({
     get site() { return activeSite; },
     get scene() { return activeScene; },
     get assetCode() { return null; },
-    get userRole() { return getAuthUser()?.role || 'SUPER_ADMIN'; },
+    get userRole() { return getAuthUser()?.role || 'VIEWER'; },
   },
 });
-
-// ── 供应商运行端 ↔ 平台 双向联动 (Phase B/D) ──────────────────────────────
-// 出站/入站接线抽到 platform/vendor-platform-wiring.js，这里只注入依赖并启动。
-wireVendorPlatform({ platformShell, objectStatusPanel, alarmPanel, showToast });
 
 // 视频墙弹窗骨架（真实流地址在 camera-assets 中登记，生产环境接入 HLS/WebRTC）
 window.__openVideoWall = () => {

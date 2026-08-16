@@ -85,7 +85,6 @@ app.use(express.json({ limit: '5mb' }));
 // 静态托管前端 (容器内 /app/public；本地开发回退 ../frontend)
 const frontendPath = process.env.FRONTEND_PATH || path.join(__dirname, 'public');
 const webDist = process.env.WEB_DIST || path.join(__dirname, '..', 'web', 'dist');
-const editorDist = process.env.EDITOR_DIST || path.join(__dirname, '..', 'editor', 'dist');
 const modelUploadRoot = path.resolve(process.env.MODEL_UPLOAD_ROOT || path.join(__dirname, 'storage', 'model-uploads'));
 
 // 导入模板仍由旧 frontend/templates 提供
@@ -99,8 +98,6 @@ app.use('/uploaded-models', express.static(modelUploadRoot, {
 // 根路径 / 直接托管新版前端(web/dist)；/twin 保留为兼容别名。旧版 frontend/ 已退役。
 app.use(express.static(webDist));
 app.use('/twin', express.static(webDist));
-// 自托管 three-editor (替换商业山海鲸)：静态托管 editor/dist 于 /editor，供平台同源 iframe 嵌入。
-app.use('/editor', express.static(editorDist));
 
 // ==========================================================================
 // PostgreSQL Pool
@@ -277,7 +274,7 @@ const WRITE_RULES = [
 // /api 总守卫：除登录外都需有效 JWT；命中写规则再按角色校验
 function apiGuard(req, res, next) {
     // 公开放行：登录、地理编码代理、基地经纬度(地图定位用)
-    if (req.path === '/auth/login') return next();
+    if (req.path === '/auth/login' || (req.path === '/auth/register' && req.method === 'POST')) return next();
     if (req.method === 'GET' && ALWAYS_PUBLIC_GETS.has(req.path)) return next();
     if (req.method === 'GET' && PUBLIC_DEMO_GETS) {
         const demoExact = DEMO_PUBLIC_GET_EXACT.has(req.path);
@@ -758,6 +755,24 @@ app.post('/api/auth/login', wrap(async (req, res) => {
     }
     await q('UPDATE users SET last_login_at = NOW() WHERE id = $1', [u.id]);
     res.json({ token: signToken(u), user: { username: u.username, role: u.role, displayName: u.display_name, mustChangePassword: u.must_change_password } });
+}));
+
+// 自助注册（开放注册）：新用户默认 VIEWER 角色，注册后即可登录。
+app.post('/api/auth/register', wrap(async (req, res) => {
+    const { username, password, displayName } = req.body || {};
+    const err = validateString(username, { required: true, max: 80, pattern: SAFE_CODE_RE, label: 'username' })
+        || validateString(displayName, { max: 120, pattern: SAFE_NAME_RE, label: 'displayName' });
+    if (err) return badRequest(res, err);
+    if (!password || String(password).length < 8) return res.status(400).json({ error: 'weak_password', message: '密码至少 8 位' });
+    try {
+        const { rows } = await q(`INSERT INTO users (id, username, password_hash, role, display_name, status, must_change_password)
+                                  VALUES ($1,$2,$3,'VIEWER',$4,'active',FALSE) RETURNING id, username, role, display_name, status`,
+            [genId('user'), username, bcrypt.hashSync(password, 10), displayName || null]);
+        res.status(201).json({ user: { username: rows[0].username, role: rows[0].role, displayName: rows[0].display_name } });
+    } catch (e) {
+        if (e.code === '23505') return res.status(409).json({ error: 'username_exists', message: '用户名已存在' });
+        throw e;
+    }
 }));
 
 app.get('/api/auth/me', wrap(async (req, res) => {
@@ -1555,7 +1570,6 @@ app.get('/api/readiness', wrap(async (req, res) => {
         checks.modelVersions = modelVersions.rows[0].n;
         checks.users = users.rows[0].n;
         checks.frontendDist = fs.existsSync(path.join(webDist, 'index.html'));
-        checks.editorDist = fs.existsSync(path.join(editorDist, 'index.html'));
         checks.templates = fs.existsSync(path.join(frontendPath, 'templates'));
         checks.jwtSecretConfigured = Boolean(process.env.JWT_SECRET) && process.env.JWT_SECRET.length >= 32;
         checks.jwtSecretStrong = checks.jwtSecretConfigured;

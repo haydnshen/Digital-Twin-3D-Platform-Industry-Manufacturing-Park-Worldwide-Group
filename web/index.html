@@ -7,6 +7,35 @@
   <!-- layout.css 由 src/main.js 通过 import 引入 (Vite 处理与打包) -->
 </head>
 <body>
+  <!-- 登录/注册门禁：未登录时全屏覆盖，登录后隐藏 -->
+  <div class="auth-gate" id="auth-gate">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <span class="brand-dot"></span>
+        <div><strong>数字孪生平台</strong><small>工业物联网 · 三维可视化运营</small></div>
+      </div>
+      <div class="auth-tabs">
+        <button type="button" class="auth-tab active" data-auth-mode="login">登录</button>
+        <button type="button" class="auth-tab" data-auth-mode="register">注册</button>
+      </div>
+      <div class="auth-form" id="auth-form-login">
+        <label class="field">用户名<input id="auth-login-user" type="text" autocomplete="username" placeholder="admin" /></label>
+        <label class="field">密码<input id="auth-login-pass" type="password" autocomplete="current-password" placeholder="********" /></label>
+        <button id="auth-login-submit" class="primary-btn" type="button">登 录</button>
+      </div>
+      <div class="auth-form" id="auth-form-register" hidden>
+        <label class="field">用户名<input id="auth-reg-user" type="text" autocomplete="username" placeholder="字母/数字/下划线" /></label>
+        <label class="field">密码<input id="auth-reg-pass" type="password" autocomplete="new-password" placeholder="至少 8 位" /></label>
+        <label class="field">显示名（可选）<input id="auth-reg-name" type="text" placeholder="例如：张工" /></label>
+        <button id="auth-reg-submit" class="primary-btn" type="button">注 册</button>
+      </div>
+      <div class="auth-status" id="auth-status">新注册账号默认为「只读」权限，可联系管理员提权。</div>
+    </div>
+  </div>
+  <script>
+    // 提前隐藏门禁，避免已登录用户刷新时闪烁
+    (function () { var g = document.getElementById('auth-gate'); if (g && localStorage.getItem('dt_auth_token')) g.hidden = true; })();
+  </script>
   <!-- 移动端汉堡菜单（桌面隐藏，<768px 显示，点击展开/收起左侧抽屉） -->
   <button class="mobile-menu-toggle" id="mobile-menu-toggle" type="button" aria-label="展开/收起菜单">☰</button>
   <!-- 三区控制室布局：窄左栏 + 宽中屏画布 + 窄右栏 + 画布外底部面板 -->
@@ -102,7 +131,7 @@
           <button id="open-upload" class="primary-btn">上传模型</button>
           <button id="open-slot-review" class="primary-btn">槽位审查</button>
           <button id="open-supplier" class="primary-btn">厂家接入</button>
-          <button id="open-login" class="primary-btn">登录授权</button>
+          <button id="open-login" class="primary-btn">退出登录</button>
           <button id="open-readiness" class="primary-btn">部署检查</button>
         </section>
       </div>
