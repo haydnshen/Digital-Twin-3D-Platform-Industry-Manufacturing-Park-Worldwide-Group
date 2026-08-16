@@ -107,7 +107,6 @@ services:
       - HELMET_CSP=${HELMET_CSP}
       - DB_INIT_SQL=/app/db/init.sql
       - WEB_DIST=/app/web-dist
-      - EDITOR_DIST=/app/editor-dist
       - MODEL_UPLOAD_ROOT=${MODEL_UPLOAD_ROOT:-/app/storage/model-uploads}
       - MODEL_UPLOAD_LIMIT=${MODEL_UPLOAD_LIMIT:-209715200}
       # 可选对象存储
@@ -122,7 +121,7 @@ services:
     volumes:
       - ./frontend:/app/public:ro
       - ./db:/app/db:ro
-      # web-dist / editor-dist 由多阶段 Dockerfile 构建进镜像(自包含)，不再 bind-mount
+      # web-dist 由多阶段 Dockerfile 构建进镜像(自包含)，不再 bind-mount
       - model-uploads:${MODEL_UPLOAD_ROOT:-/app/storage/model-uploads}
     depends_on:
       emqx:

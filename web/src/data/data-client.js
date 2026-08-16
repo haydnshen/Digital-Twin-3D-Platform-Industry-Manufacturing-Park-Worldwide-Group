@@ -7,65 +7,6 @@ export function apiBase() {
   return location.port === '5174' ? `${location.protocol}//${location.hostname}:3000` : '';
 }
 
-// ==========================================================================
-// 三维编辑/运行端配置 (自托管开源 three-editor，已替换商业山海鲸)
-// --------------------------------------------------------------------------
-// 编辑器构建产物 editor/dist/ 由 nginx(生产) / web vite proxy(开发) 在 /editor/ 下托管，
-// 平台以同源 iframe 嵌入。配置为静态本地值 —— 无后端、无凭证、无 SaaS、无环境变量。
-//
-// 运行端(13 个业务模块)启用原则【绝不空白 · 布局优先】：
-//   · 默认 disabled → 模块回退到精心设计的卡片布局(layout-renderer)，绝不显示空画布。
-//   · 仅当配置了「真实园区内容」(EDITOR_RUNTIME_MODEL 指向园区 GLB，或 EDITOR_RUNTIME_SCENE
-//     指向场景 JSON) 时才 enabled，iframe 带 ?model=/?scene= 让编辑器 autoboot 真实园区。
-//   · 园区 GLB 来源：后台上传(/uploaded-models/<x>.glb) 或流水线 build_whitemodel.py 产出。
-//     未就位前，完整真实园区始终在 twin-3d 原生页(AssetTwinEngine 直渲 asset_tree_core.json)。
-//   · 部署侧注入：在 index.html 置 window.__EDITOR_RUNTIME_MODEL__ / __EDITOR_RUNTIME_SCENE__。
-// 编辑端(vendor-editor 页，admin) 始终启用完整编辑器 UI (/editor/#/editor)。
-// ==========================================================================
-const EDITOR_ORIGIN = typeof location !== 'undefined' ? location.origin : '';
-const EDITOR_EDITOR_URL = '/editor/#/editor';
-const EDITOR_RUNTIME_MODEL =
-  (typeof window !== 'undefined' && window.__EDITOR_RUNTIME_MODEL__) || '';
-const EDITOR_RUNTIME_SCENE =
-  (typeof window !== 'undefined' && window.__EDITOR_RUNTIME_SCENE__) || '';
-
-function buildRuntimeUrl() {
-  let url = '/editor/?preview=1';
-  if (EDITOR_RUNTIME_SCENE) url += `&scene=${encodeURIComponent(EDITOR_RUNTIME_SCENE)}`;
-  else if (EDITOR_RUNTIME_MODEL) url += `&model=${encodeURIComponent(EDITOR_RUNTIME_MODEL)}`;
-  return url;
-}
-
-// 运行端公开配置(静态)。enabled = 是否已配置真实园区内容；否则模块回退卡片布局。
-export async function fetchVendorConfig() {
-  const runtimeEnabled = Boolean(EDITOR_RUNTIME_MODEL || EDITOR_RUNTIME_SCENE);
-  return {
-    vendor: 'three-editor',
-    enabled: runtimeEnabled,
-    runtimeUrl: buildRuntimeUrl(),
-    runtimeOrigin: EDITOR_ORIGIN,
-    editorEnabled: true,
-    editorUrl: EDITOR_EDITOR_URL,
-    editorOrigin: EDITOR_ORIGIN,
-    allowedOrigins: [EDITOR_ORIGIN],
-    visitorMode: true,
-    ssoMode: 'none',
-    ssoEnabled: false,
-    projectId: '',
-    featureFlags: { embedRuntime: runtimeEnabled, embedEditor: true, useVendorDataManager: false, useVendorReports: false },
-  };
-}
-
-// 编辑端配置(静态)。admin 作者工具，始终启用；空场景即新建，由管理员手动载入/搭建。
-export async function fetchVendorEditorConfig() {
-  return {
-    enabled: true,
-    editorUrl: EDITOR_EDITOR_URL,
-    editorOrigin: EDITOR_ORIGIN,
-    allowedOrigins: [EDITOR_ORIGIN],
-  };
-}
-
 async function resJson(res) {
   const text = await res.text();
   let body = {};
