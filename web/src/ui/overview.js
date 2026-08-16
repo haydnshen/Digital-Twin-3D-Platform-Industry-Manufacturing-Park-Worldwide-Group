@@ -116,7 +116,8 @@ export function initOverview({ activeSite, onSelectSite } = {}) {
       const currentCode = current.siteCode || current.site_code;
       if (currentCode === siteCode) render(current);
     } catch {
-      // Keep local demo values when the API is unavailable.
+      // 404/网络失败也缓存，避免每次 render 反复请求导致控制台刷屏
+      overviewCache.set(siteCode, null);
     }
   }
 

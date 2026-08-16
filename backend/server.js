@@ -95,6 +95,16 @@ app.use('/uploaded-models', express.static(modelUploadRoot, {
     immutable: true,
     maxAge: '1h',
 }));
+// 前端入口 index.html 禁止缓存：容器重建后 JS/CSS 带内容 hash 变化，
+// 若浏览器缓存旧 index.html 会引用已失效的旧 hash 导致白屏。强制每次重新校验入口。
+app.use((req, res, next) => {
+    if (req.path === '/' || req.path === '/index.html' || req.path === '/twin' || req.path === '/twin/') {
+        res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.set('Pragma', 'no-cache');
+        res.set('Expires', '0');
+    }
+    next();
+});
 // 根路径 / 直接托管新版前端(web/dist)；/twin 保留为兼容别名。旧版 frontend/ 已退役。
 app.use(express.static(webDist));
 app.use('/twin', express.static(webDist));
@@ -946,10 +956,33 @@ function buildSiteOverviewFallback(site, counts = {}) {
     };
 }
 
+// 站点概览内存缓存（5 分钟）：概览非实时数据，缓存可避免遥测数据量大时反复全表聚合拖慢接口。
+const siteOverviewCache = new Map();
+const SITE_OVERVIEW_CACHE_TTL = 5 * 60 * 1000;
+
 app.get('/api/site-overview/:siteCode', wrap(async (req, res) => {
     const siteCode = String(req.params.siteCode || '').trim();
+    const cached = siteOverviewCache.get(siteCode);
+    if (cached && (Date.now() - cached.ts) < SITE_OVERVIEW_CACHE_TTL) {
+        return res.json(cached.data);
+    }
     const site = (await q('SELECT * FROM sites WHERE site_code = $1', [siteCode])).rows[0];
-    if (!site) return res.status(404).json({ error: 'site_not_found', siteCode });
+    if (!site) {
+        // 未知站点（前端 demo 目录与数据库可能不一致）：返回演示概览而非 404，避免控制台刷屏与反复请求。
+        return res.json({
+            siteCode,
+            name: siteCode,
+            region: '—',
+            address: '',
+            state: 'normal', stateText: '正常',
+            alarms: 0, criticalAlarms: 0,
+            utilization: 86,
+            tag: '演示基地',
+            buildings: 1, deviceCount: 200, assetCount: 0,
+            yearlyEnergy: buildSiteOverviewFallback({ site_code: siteCode }, { buildings: 1, deviceCount: 200 }),
+            source: 'demo-fallback',
+        });
+    }
 
     const counts = (await q(`
         SELECT
@@ -970,12 +1003,11 @@ app.get('/api/site-overview/:siteCode', wrap(async (req, res) => {
     `, [site.id])).rows[0] || { open: 0, critical: 0 };
 
     const telemetry = (await q(`
-        SELECT td.metric_name, td.metric_value
+        SELECT LOWER(td.metric_name) AS metric_name, SUM(td.metric_value) AS total
         FROM telemetry_data td
         JOIN assets a ON a.asset_code = td.asset_code
         WHERE a.site_id = $1 AND td.ts >= NOW() - INTERVAL '365 days'
-        ORDER BY td.ts DESC
-        LIMIT 20000
+        GROUP BY LOWER(td.metric_name)
     `, [site.id])).rows;
 
     const yearly = buildSiteOverviewFallback(site, counts);
@@ -984,7 +1016,7 @@ app.get('/api/site-overview/:siteCode', wrap(async (req, res) => {
         const add = (key, value) => { yearly[key] = Number((Number(yearly[key] || 0) + Number(value || 0)).toFixed(2)); };
         for (const row of telemetry) {
             const name = String(row.metric_name || '').toLowerCase();
-            const value = Number(row.metric_value || 0);
+            const value = Number(row.total || 0);
             if (/gas|nm3|燃气/.test(name)) add('gasKm3', value / 1000);
             else if (/heat|thermal|gj|热/.test(name)) add('heatGJ', value);
             else if (/cold|chill|cool|冷/.test(name)) add('coldGJ', value);
@@ -996,7 +1028,7 @@ app.get('/api/site-overview/:siteCode', wrap(async (req, res) => {
 
     const utilization = Math.max(0, Math.min(100, Math.round(Number(counts.avgHealth || 86))));
     const state = Number(alarms.critical || 0) > 0 ? 'warn' : (site.status === 'offline' ? 'offline' : 'normal');
-    res.json({
+    const data = {
         siteCode: site.site_code,
         name: site.name,
         region: site.region,
@@ -1011,7 +1043,9 @@ app.get('/api/site-overview/:siteCode', wrap(async (req, res) => {
         deviceCount: Number(counts.deviceCount || 0),
         assetCount: Number(counts.assetCount || 0),
         yearlyEnergy: yearly,
-    });
+    };
+    siteOverviewCache.set(siteCode, { data, ts: Date.now() });
+    res.json(data);
 }));
 
 const CURATED_SITE_CANDIDATES = [
