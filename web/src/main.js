@@ -268,7 +268,7 @@ async function loadSiteScene(site) {
   refreshPersistedSlotBindings();
   currentBbox = built.bbox;
   fitCameraToBox(camera, controls, built.bbox);
-  selectedCard.innerHTML = `<strong>${activeScene.title}</strong><br><span>${activeScene.description}</span><br><span>基地: ${activeSite.siteCode || activeSite.site_code || '--'} · 单体: ${built.buildings.length} · 设备: ${assets.count}</span>`;
+  selectedCard && (selectedCard.innerHTML = `<strong>${activeScene.title}</strong><br><span>${activeScene.description}</span><br><span>基地: ${activeSite.siteCode || activeSite.site_code || '--'} · 单体: ${built.buildings.length} · 设备: ${assets.count}</span>`);
   overview?.setActiveSite(activeSite);
   platformShell?.refresh();
   objectStatusPanel?.setSelection(null);
@@ -291,7 +291,7 @@ function applyAssetTree(text) {
   refreshPersistedSlotBindings();
   currentBbox = built.bbox;
   fitCameraToBox(camera, controls, built.bbox);
-  selectedCard.innerHTML = '<span>未选中对象</span>';
+  selectedCard && (selectedCard.innerHTML = '<span>未选中对象</span>');
   objectStatusPanel?.setSelection(null);
   return built.counts;
 }
@@ -421,16 +421,16 @@ function topicSegmentCard(sel) {
 function updateSelectionUI(sel) {
   clearFocus();
   if (xrayActive) toggleBuildingXray(xrayActive.mesh);
-  if (!sel) { topicLayers?.selectSegment(null); selectedCard.innerHTML = '<span>未选中对象</span>'; objectStatusPanel?.setSelection(null); updateTelemetrySubscription(null); return; }
+  if (!sel) { topicLayers?.selectSegment(null); selectedCard && (selectedCard.innerHTML = '<span>未选中对象</span>'); objectStatusPanel?.setSelection(null); updateTelemetrySubscription(null); return; }
   if (sel.kind !== 'topic-segment') topicLayers?.selectSegment(null);
   if (sel.kind === 'topic-segment') {
     topicLayers?.selectSegment(sel.object);
-    selectedCard.innerHTML = topicSegmentCard(sel);
+    selectedCard && (selectedCard.innerHTML = topicSegmentCard(sel));
     objectStatusPanel?.setSelection(sel);
     updateTelemetrySubscription(null);
     return;
   }
-  selectedCard.innerHTML = `<strong>${sel.name}</strong><br><span>ID: ${sel.deviceId || '--'} · ${sel.type || sel.kind}</span>`;
+  selectedCard && (selectedCard.innerHTML = `<strong>${sel.name}</strong><br><span>ID: ${sel.deviceId || '--'} · ${sel.type || sel.kind}</span>`);
   objectStatusPanel?.setSelection(sel);
   updateTelemetrySubscription(sel.deviceId || null);
   if (sel.kind === 'building' && sel.object && levelManager?.state.level === 'L1') {
@@ -473,7 +473,7 @@ function focusAssetByCode(assetCode) {
   }
   const hit = searchIndex().find((it) => it.id === assetCode || it.label === assetCode);
   if (!hit) {
-    selectedCard.innerHTML = `<strong>${assetCode}</strong><br><span>该子设备已在站房台账中，但当前三维场景尚未绑定对应模型槽位</span><br><span>当前槽位数: ${FactoryCoreSchema.assetSlots.size}</span>`;
+    selectedCard && (selectedCard.innerHTML = `<strong>${assetCode}</strong><br><span>该子设备已在站房台账中，但当前三维场景尚未绑定对应模型槽位</span><br><span>当前槽位数: ${FactoryCoreSchema.assetSlots.size}</span>`);
     return;
   }
   if (hit.object) handlePick({ kind: 'building', name: hit.label, deviceId: hit.id, object: hit.object });

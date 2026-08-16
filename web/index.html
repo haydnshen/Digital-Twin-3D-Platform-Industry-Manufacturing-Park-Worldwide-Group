@@ -47,6 +47,7 @@
         <div class="brand">
           <span class="brand-dot"></span>
           <div><strong>数字孪生平台</strong><small id="renderer-backend">renderer: …</small></div>
+          <button id="open-login" class="brand-logout" type="button" title="退出登录">退出</button>
         </div>
         <section class="card" id="card-overview">
           <h4>园区总览</h4>
@@ -79,6 +80,13 @@
           <h4>基地年度累计能源</h4>
           <div class="site-energy-year" id="site-energy-year"></div>
         </section>
+        <section class="card" id="card-admin-tools">
+          <h4>系统管理</h4>
+          <button id="open-upload" class="primary-btn">上传模型</button>
+          <button id="open-slot-review" class="primary-btn">槽位审查</button>
+          <button id="open-supplier" class="primary-btn">厂家接入</button>
+          <button id="open-readiness" class="primary-btn">部署检查</button>
+        </section>
       </div>
     </aside>
 
@@ -102,40 +110,6 @@
       </div>
       <div class="energy-dock" id="energy-dock" hidden></div>
     </main>
-
-    <!-- 右栏：选中信息 / 模型上传 -->
-    <aside class="side side-right" id="side-right">
-      <button class="side-toggle" data-toggle="side-right" title="折叠/展开">›</button>
-      <div class="side-body">
-        <section class="card">
-          <h4>当前选中</h4>
-          <div class="selected" id="selected-card"><span>未选中对象</span></div>
-        </section>
-        <section class="card" id="card-object-status">
-          <div class="detail-head-row">
-            <h4>实时状态参数</h4>
-            <button id="object-status-more" class="mini-btn" title="查看完整参数">完整</button>
-          </div>
-          <div class="object-status-list" id="object-status-body-inline"></div>
-        </section>
-        <section class="card" id="card-alarm">
-          <div class="detail-head-row">
-            <h4>实时告警</h4>
-            <button id="alarm-refresh" class="mini-btn" title="刷新告警">刷新</button>
-          </div>
-          <div class="alarm-list" id="alarm-list"></div>
-        </section>
-        <section class="card">
-          <h4>模型迭代</h4>
-          <small class="muted">BIM/CAD → 轻量化 → 槽位绑定替换</small>
-          <button id="open-upload" class="primary-btn">上传模型</button>
-          <button id="open-slot-review" class="primary-btn">槽位审查</button>
-          <button id="open-supplier" class="primary-btn">厂家接入</button>
-          <button id="open-login" class="primary-btn">退出登录</button>
-          <button id="open-readiness" class="primary-btn">部署检查</button>
-        </section>
-      </div>
-    </aside>
 
     <!-- 数据与模型上传入口 (SPEC B4，可迭代) -->
     <div class="modal" id="upload-modal" hidden>

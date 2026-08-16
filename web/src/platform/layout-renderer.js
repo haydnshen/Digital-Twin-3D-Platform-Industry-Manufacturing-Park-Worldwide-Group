@@ -3,11 +3,15 @@ import { DEFAULT_LAYOUTS } from './platform-config.js';
 
 export async function renderPlatformLayout(container, page, context = {}) {
   const layout = DEFAULT_LAYOUTS[page.id] || DEFAULT_LAYOUTS.cockpit;
+  // 清理旧卡片遗留的 WebGL 预览渲染器，避免上下文泄漏导致切换变慢 / 场景加载失败。
+  container.querySelectorAll('.platform-scene-canvas').forEach((c) => {
+    try { if (typeof c._previewCleanup === 'function') c._previewCleanup(); } catch { /* ignore */ }
+  });
   container.innerHTML = '';
 
   const head = document.createElement('div');
   head.className = 'platform-page-head';
-  head.innerHTML = `<div><b>${escapeHtml(page.title)}</b><span>${escapeHtml(page.description)}</span></div><em>${escapeHtml(page.code)} · ${escapeHtml(page.group)}</em>`;
+  head.innerHTML = `<i class="page-ico">${escapeHtml(page.icon || '')}</i><div><b>${escapeHtml(page.title)}</b><span>${escapeHtml(page.description)}</span></div>`;
 
   const grid = document.createElement('div');
   grid.className = 'platform-page-grid';

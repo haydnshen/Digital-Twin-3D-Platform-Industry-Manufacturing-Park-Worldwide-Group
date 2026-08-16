@@ -27,7 +27,14 @@ export async function renderCard(card, context = {}) {
   } else if (card.type === 'scene') {
     el.innerHTML = `<header><h4>${title}</h4><span>3D</span></header><div class="platform-scene-card"><div class="platform-scene-canvas"></div><div class="platform-scene-overlay"><b>${escapeHtml(data.value)}</b><small>${sub}</small></div></div>${errNote}`;
     const canvasWrap = el.querySelector('.platform-scene-canvas');
-    if (canvasWrap) renderScenePreview(canvasWrap, context.site, context.scene);
+    if (canvasWrap) {
+      try {
+        renderScenePreview(canvasWrap, context.site, context.scene);
+      } catch (err) {
+        console.warn('[scene-preview] 渲染失败，降级为占位:', err?.message || err);
+        canvasWrap.innerHTML = '<div class="platform-scene-fallback">三维预览暂不可用</div>';
+      }
+    }
     el.addEventListener('click', () => context.navigate?.('twin-3d'));
     if (card.id === 'inspection-route') {
       el.addEventListener('click', () => {
