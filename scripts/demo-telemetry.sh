@@ -28,13 +28,15 @@ if ! docker ps --format '{{.Names}}' | grep -q "^${CONTAINER}$"; then
   exit 1
 fi
 
-docker cp scripts/simulate-mqtt-telemetry.js "${CONTAINER}:/tmp/sim.js"
-echo "[OK] 仿真器已拷贝到 ${CONTAINER}:/tmp/sim.js"
+# 拷贝到 /app（与 node_modules 同目录，容器内 node 才能 require('mqtt')）
+docker cp scripts/simulate-mqtt-telemetry.js "${CONTAINER}:/app/sim.js"
+echo "[OK] 仿真器已拷贝到 ${CONTAINER}:/app/sim.js"
 
 # 容器内 EMQX 地址是 http://emqx:18083 / mqtt://emqx:1883（不是 localhost）
 docker exec \
+  -w /app \
   -e EMQX_API=http://emqx:18083/api/v5 \
   -e MQTT_URL=mqtt://emqx:1883 \
   -e EMQX_DASHBOARD_PASSWORD="${EMQX_DASHBOARD_PASSWORD}" \
   -e DEVICE_PASSWORD="${DEVICE_DEMO_PASSWORD}" \
-  "${CONTAINER}" node /tmp/sim.js
+  "${CONTAINER}" node sim.js

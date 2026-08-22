@@ -74,15 +74,16 @@ jobs:
       - name: 注入一条真实 MQTT 遥测（仿真器自动开户 + 授权）
         run: |
           set -a; . ./.env; set +a
-          docker cp scripts/simulate-mqtt-telemetry.js iiot_backend:/tmp/sim.js
+          docker cp scripts/simulate-mqtt-telemetry.js iiot_backend:/app/sim.js
           docker exec \
+            -w /app \
             -e EMQX_API=http://emqx:18083/api/v5 \
             -e MQTT_URL=mqtt://emqx:1883 \
             -e EMQX_DASHBOARD_PASSWORD="${EMQX_DASHBOARD_PASSWORD}" \
             -e DEVICE_PASSWORD="${DEVICE_DEMO_PASSWORD}" \
             -e INTERVAL_MS=2000 \
             -e CYCLES=1 \
-            iiot_backend node /tmp/sim.js
+            iiot_backend node sim.js
 
       - name: 运行后端冒烟测试（demo 模式）
         run: |

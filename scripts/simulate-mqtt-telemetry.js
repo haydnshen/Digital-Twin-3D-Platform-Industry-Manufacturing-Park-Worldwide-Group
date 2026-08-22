@@ -3,8 +3,8 @@
 // MQTT 遥测仿真器
 // 在 backend 容器内运行，持续为合成设备发布遥测，验证 MQTT 摄入链路。
 // 运行方式：
-//   docker cp scripts/simulate-mqtt-telemetry.js iiot_backend:/tmp/sim.js
-//   docker exec iiot_backend node /tmp/sim.js
+//   docker cp scripts/simulate-mqtt-telemetry.js iiot_backend:/app/sim.js
+//   docker exec -w /app iiot_backend node sim.js
 // 停止：docker exec iiot_backend pkill -f simulate-mqtt-telemetry
 // ==========================================================================
 
