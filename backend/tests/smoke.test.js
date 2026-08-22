@@ -69,14 +69,23 @@ describe('公共服务', async () => {
         assert.equal(body.mqtt, 'ok');
     });
 
-    test('GET /api/readiness 返回 ready=true', async () => {
+    test('GET /api/readiness 返回 ready=true（demo 模式仅校验数据面）', async () => {
         const { status, body } = await fetchJson('/api/readiness');
-        assert.equal(status, 200, `readiness 返回异常: ${JSON.stringify(body)}`);
-        assert.equal(body.ready, true);
+        const demoMode = process.env.EXPECT_DEMO_MODE === '1';
+        if (demoMode) {
+            // CI 以 development 模式起服（productionNodeEnv=false / publicDemoGets=true），
+            // ready 必为 false；这里只断言「数据面就绪」，即离线种子与前端产物到位。
+            assert.equal(status, 503, `demo 模式 readiness 应返回 503: ${JSON.stringify(body)}`);
+            assert.equal(body.ready, false);
+        } else {
+            assert.equal(status, 200, `readiness 返回异常: ${JSON.stringify(body)}`);
+            assert.equal(body.ready, true);
+        }
         assert.equal(body.checks.database, true);
         assert.ok(body.checks.sites > 0);
         assert.ok(body.checks.assets > 0);
         assert.ok(body.checks.telemetry24h > 0);
+        assert.ok(body.checks.frontendDist, 'frontendDist 应为 true');
     });
 });
 

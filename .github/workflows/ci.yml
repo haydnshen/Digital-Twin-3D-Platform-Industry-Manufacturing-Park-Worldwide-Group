@@ -15,6 +15,8 @@ jobs:
         with:
           node-version: 20
       - run: node --check backend/server.js
+      - run: node --check backend/lib/batch-ingestor.js
+      - run: node --check backend/lib/storage-adapter.js
       - run: cd backend && npm ci
 
   web-build:
@@ -27,8 +29,67 @@ jobs:
       - run: cd web && npm ci
       - run: cd web && npm run build
 
-  docker-build:
+  docker-config:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: docker compose -f docker-compose.yml config > /dev/null
+      - run: docker compose -f docker-compose.prod.yml config > /dev/null
+
+  e2e-demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: 生成演示 .env（development 模式 + 随机密钥）
+        run: bash scripts/init-demo-env.sh
+
+      - name: 关闭公开只读 API（让鉴权守卫可被测试覆盖）
+        run: |
+          sed -i 's/^PUBLIC_DEMO_GETS=.*/PUBLIC_DEMO_GETS=0/' .env
+          grep -E '^(NODE_ENV|PUBLIC_DEMO_GETS|SEED_PASSWORD)=' .env | sed 's/SEED_PASSWORD=.*/SEED_PASSWORD=<redacted>/'
+
+      - name: 启动全栈（EMQX + PostgreSQL + Backend）
+        run: docker compose up -d --build
+
+      - name: 等待 backend 健康
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:3000/healthz >/dev/null 2>&1; then
+              echo "backend healthy after ${i} tries"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "=== docker compose ps ==="
+          docker compose ps
+          echo "=== backend logs ==="
+          docker compose logs backend --tail 120
+          exit 1
+
+      - name: 注入一条真实 MQTT 遥测（仿真器自动开户 + 授权）
+        run: |
+          set -a; . ./.env; set +a
+          docker cp scripts/simulate-mqtt-telemetry.js iiot_backend:/tmp/sim.js
+          docker exec \
+            -e EMQX_API=http://emqx:18083/api/v5 \
+            -e MQTT_URL=mqtt://emqx:1883 \
+            -e EMQX_DASHBOARD_PASSWORD="${EMQX_DASHBOARD_PASSWORD}" \
+            -e DEVICE_PASSWORD="${DEVICE_DEMO_PASSWORD}" \
+            -e INTERVAL_MS=2000 \
+            -e CYCLES=1 \
+            iiot_backend node /tmp/sim.js
+
+      - name: 运行后端冒烟测试（demo 模式）
+        run: |
+          cd backend
+          npm ci
+          EXPECT_DEMO_MODE=1 npm test
+
+      - name: 打印后端日志（失败排查）
+        if: failure()
+        run: docker compose logs backend --tail 150

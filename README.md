@@ -1,8 +1,39 @@
 # 工业物联网数字孪生 · 容器化全栈 MVP
 
+> [English README](./README.en.md)
+
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue)](./LICENSE)
+[![Node](https://img.shields.io/badge/node-20-brightgreen)](./backend/Dockerfile)
+[![EMQX](https://img.shields.io/badge/EMQX-5.3-blue)](./docker-compose.yml)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-blue)](./docker-compose.yml)
+[![Three.js](https://img.shields.io/badge/Three.js-r180-black)](./web/package.json)
+[![Docker](https://img.shields.io/badge/docker-compose-2496ED?logo=docker)](./docker-compose.yml)
+
 面向工业现场的端到端数字孪生底盘：**EMQX 消息中枢 + PostgreSQL 存储 + Express 后端 + Three.js Web3D 前端**，一条命令容器化启动。
 
 在单设备 Demo（2号空压机）的基础上，已扩展为**多基地资产树 / 多设备 / 测点台账 / 阈值告警闭环 / 工单 / 批量资产导入**的可演进主干，面向「多生产基地 + 海量设备 + 云边协同」的现场部署场景。
+
+## 界面预览
+
+**平台总览工作台**（`cockpit`，三维园区入口 + KPI/趋势/告警/工单卡片）：
+
+![平台总览工作台](docs/screenshots/cockpit.png)
+
+**三维园区运行台**（`twin-3d`，原生 Three.js 场景）：
+
+![三维园区运行台](docs/screenshots/twin-3d.png)
+
+**核心业务模块**（已接入真实 API + 离线回退的卡片工作台）：
+
+| 报警工作台 | 工单工作台 | 能耗工作台 |
+|---|---|---|
+| ![报警](docs/screenshots/alarms.png) | ![工单](docs/screenshots/workorder.png) | ![能耗](docs/screenshots/energy.png) |
+
+**早期单文件 MVP**（`frontend/`，空压机 LERP 实时看板 + LOD 分层演示）：
+
+![单文件 MVP 三维看板](docs/screenshots/legacy-mvp-3d.png)
+
+> 截图由 `web/dist` + 本地 API mock 生成，无后端依赖；部署后可在 `docker compose up` 后登录并追加真实运行截图到 `docs/screenshots/`。
 
 ## 架构
 
@@ -18,21 +49,65 @@ Modbus 设备 ─▶ Node-RED(边缘清洗) ─MQTT▶ EMQX ─▶ 后端采集�
 
 ```
 .
-├── docker-compose.yml      # emqx + postgres + backend 编排
+├── docker-compose.yml      # emqx + postgres + backend 编排（本地演示）
+├── docker-compose.prod.yml # 生产编排（nginx TLS + 监控，端口收敛）
 ├── .env / .env.example     # 环境变量 (生产请改默认密码)
 ├── db/init.sql             # 资产树/时序/告警/工单 schema + 种子 (幂等)
 ├── backend/                # Express API + MQTT 采集入库
-├── frontend/index.html     # Three.js + LERP 实时三维看板
-└── edge/                   # 边缘网关 Modbus 采集说明与 Node-RED 函数
+├── web/                    # ★ 主前端：Vite + Three.js 平台（平台 Shell + 3D Runtime）
+├── frontend/index.html     # 早期单文件 MVP Demo（Three.js + LERP 看板，历史保留）
+├── editor/                 # 自托管开源 three-editor（三维编辑/运行端，构建进镜像）
+├── edge/                   # 边缘网关 Modbus 采集说明与 Node-RED 函数
+├── scripts/                # init-demo-env.sh / demo-telemetry.sh / 生产预检 / 备份
+└── monitoring/             # Prometheus + Grafana + Alertmanager 监控栈
 ```
 
-## 快速启动
+> **两个前端的关系**：`web/` 是当前主前端（平台化多模块 + 原生三维孪生，启动后由后端托管于 `/twin`，根路径 `/` 也指向它）；`frontend/` 是项目最早的单文件 MVP（空压机 LERP 看板），保留用于理解演进脉络与最小可运行样例，两者不冲突。
+
+## 快速启动（本地演示，一条命令）
 
 ```bash
-cp .env.example .env        # 按现场修改，生产务必更换密码
+bash scripts/init-demo-env.sh   # 自动生成 .env（development 模式 + 随机密钥；已存在则跳过）
 docker compose up -d --build
 docker compose ps
 ```
+
+> `scripts/init-demo-env.sh` 生成的 `.env` 为 **NODE_ENV=development**，随机生成数据库/MQTT/JWT 密钥，并放开只读 API（`PUBLIC_DEMO_GETS=1`），保证干净机器上一条命令可启动。**仅限本地演示，切勿用于生产。**
+
+### 30 秒看到效果（可选演示遥测）
+
+```bash
+bash scripts/demo-telemetry.sh   # 向后端容器注入仿真遥测（5 栋楼 × 3 层 × 每层 20 设备 = 300 台）
+```
+
+然后打开 http://localhost:3000 ，三维园区设备随遥测实时变色/联动。
+停止仿真：`docker exec iiot_backend pkill -f simulate-mqtt-telemetry`
+
+**初始账号**（首次登录强制改密；不改密也可直接看三维，开发模式只读 API 免登录）：
+- `super` / `admin`，密码 `Twin@Demo2026!`
+
+### 生产部署
+
+```bash
+cp .env.example .env                          # 按现场修改，替换所有 <MUST_SET_IN_PROD>
+bash scripts/prod-deploy-check.sh             # 一键预检：env 安全 / compose / TLS 证书 / 验收命令
+docker compose -f docker-compose.prod.yml up -d --build
+```
+
+> 上线最小闭环：预检通过 → 启动 → `curl http://localhost:3000/api/readiness` 返回 `ready=true` → 登录 `super`/`admin` 强制改密 → 发一条 MQTT 遥测验证入库与三维联动 → 防火墙只放 `8443`（1883 仅限边缘网关来源 IP）。详见 `DEPLOYMENT_READINESS.md`。
+
+### 镜像发布 / 在线演示
+
+推送 `v*` 标签或在 GitHub Actions 手动触发 `Publish backend image`，即可把自包含后端镜像（内置 `web-dist`）发布到 **GHCR**：
+
+```bash
+# 使用已发布镜像部署（跳过本地构建）
+export BACKEND_IMAGE=ghcr.io/<owner>/<repo>/iiot-backend:latest
+docker compose -f docker-compose.prod.yml pull
+docker compose -f docker-compose.prod.yml up -d
+```
+
+也可用任意一台云主机跑通上述命令作为**在线演示**，配合域名 + Let's Encrypt 证书即可公网访问。
 
 服务端口：
 
@@ -48,14 +123,18 @@ docker compose ps
 发布一条测试遥测（任选其一）：
 
 ```bash
-# A. 宿主机已装 mosquitto_pub
-mosquitto_pub -h localhost -p 1883 -t factory/zoneB/compressor2/telemetry \
+# A. 推荐：一键仿真器（自动开户/授权，300 台设备按 3 段通配 topic 发布）
+bash scripts/demo-telemetry.sh
+
+# B. 宿主机已装 mosquitto_pub（演示账号 air_compressor_02，密码见 .env 的 DEVICE_DEMO_PASSWORD）
+mosquitto_pub -h localhost -p 1883 -u air_compressor_02 -P "$(grep '^DEVICE_DEMO_PASSWORD=' .env | cut -d= -f2)" \
+  -t factory/zoneB/compressor2/telemetry \
   -m '{"deviceId":"air_compressor_02","metrics":{"pressure":9.2},"raw":{"pressure":920}}'
 
-# B. 或用 EMQX Dashboard / MQTTX 客户端发布同样的 payload
+# C. 或用 EMQX Dashboard / MQTTX 客户端（使用上述设备账号）发布同样的 payload
 ```
 
-查询入库结果：
+查询入库结果（开发模式 PUBLIC_DEMO_GETS=1 免登录；若已关闭则先登录拿 token）：
 
 ```bash
 curl "http://localhost:3000/api/history?assetCode=air_compressor_02&metricName=pressure&limit=10"
@@ -171,3 +250,7 @@ curl -X POST http://localhost:3000/api/auth/login -H "Content-Type: application/
 - **浏览器连不上 MQTT**：检查 EMQX `8083` 是否暴露、WebSocket 路径是否为 `/mqtt`。
 - **API 没数据**：先发布一条 MQTT 测试消息，再查 `/api/history`。
 - **Schema 未生效**：删除 `pgdata` 卷后重启；后端启动也会执行 `init.sql` 兜底。
+
+## License
+
+本项目基于 [Apache License 2.0](./LICENSE) 开源。前端 Three.js/Leaflet、后端 Express/pg/mqtt 等第三方依赖遵循其各自许可证。

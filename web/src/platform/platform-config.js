@@ -1,15 +1,15 @@
 // roles: 哪些角色可见该模块；null 表示所有角色可见
 // icon: 导航图标（emoji），帮助快速辨识模块
 export const PLATFORM_MENU = [
-  { id: 'cockpit', code: 'M01', name: '总览', icon: '📊', group: '综合驾驶舱', status: 'skeleton', roles: null },
+  { id: 'cockpit', code: 'M01', name: '总览', icon: '📊', group: '综合驾驶舱', status: 'live', roles: null },
   { id: 'twin-3d', code: 'M02', name: '三维', icon: '🧭', group: '综合驾驶舱', status: 'native', roles: null },
-  { id: 'equipment', code: 'M04', name: '设备', icon: '⚙️', group: '生产运营', status: 'skeleton', roles: null },
-  { id: 'workorder', code: 'M07', name: '工单', icon: '📋', group: '生产运营', status: 'skeleton', roles: ['ADMIN', 'OPERATOR', 'SUPER_ADMIN'] },
-  { id: 'network', code: 'M12', name: '管网', icon: '🔗', group: '生产运营', status: 'skeleton', roles: ['ADMIN', 'OPERATOR', 'SUPER_ADMIN'] },
-  { id: 'alarms', code: 'M05', name: '报警', icon: '🔔', group: '运行安全', status: 'skeleton', roles: null },
-  { id: 'video', code: 'M11', name: '视频', icon: '📹', group: '运行安全', status: 'skeleton', roles: ['ADMIN', 'OPERATOR', 'SUPER_ADMIN'] },
-  { id: 'energy', code: 'M08', name: '能耗', icon: '⚡', group: '经营分析', status: 'skeleton', roles: null },
-  { id: 'admin', code: 'M15', name: '设置', icon: '🔐', group: '平台治理', status: 'skeleton', roles: ['ADMIN', 'SUPER_ADMIN'] },
+  { id: 'equipment', code: 'M04', name: '设备', icon: '⚙️', group: '生产运营', status: 'live', roles: null },
+  { id: 'workorder', code: 'M07', name: '工单', icon: '📋', group: '生产运营', status: 'live', roles: ['ADMIN', 'OPERATOR', 'SUPER_ADMIN'] },
+  { id: 'network', code: 'M12', name: '管网', icon: '🔗', group: '生产运营', status: 'live', roles: ['ADMIN', 'OPERATOR', 'SUPER_ADMIN'] },
+  { id: 'alarms', code: 'M05', name: '报警', icon: '🔔', group: '运行安全', status: 'live', roles: null },
+  { id: 'video', code: 'M11', name: '视频', icon: '📹', group: '运行安全', status: 'live', roles: ['ADMIN', 'OPERATOR', 'SUPER_ADMIN'] },
+  { id: 'energy', code: 'M08', name: '能耗', icon: '⚡', group: '经营分析', status: 'live', roles: null },
+  { id: 'admin', code: 'M15', name: '设置', icon: '🔐', group: '平台治理', status: 'live', roles: ['ADMIN', 'SUPER_ADMIN'] },
 ];
 
 // 按角色的默认首页

@@ -65,6 +65,10 @@ services:
       - iiot_net
 
   backend:
+    # 默认本地构建（docker compose up --build 时构建并打标 iiot-backend:local）。
+    # 使用已发布镜像时设 BACKEND_IMAGE=ghcr.io/<owner>/<repo>/iiot-backend:<tag>，然后：
+    #   docker compose -f docker-compose.prod.yml pull && docker compose -f docker-compose.prod.yml up -d
+    image: ${BACKEND_IMAGE:-iiot-backend:local}
     build:
       context: .
       dockerfile: backend/Dockerfile

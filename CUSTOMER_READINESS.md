@@ -39,7 +39,7 @@
 
 ## D. 功能完成度
 
-- **18/19 个平台菜单是 `status:'skeleton'` 卡片骨架**，只有 `twin-3d` 是 native（`web/src/platform/platform-config.js`）。客户点 cockpit/alarms/workorder/video/energy 等都是占位网格，不是成品模块。
+- **9 个平台菜单已全部接入卡片工作台**（`status: live`，仅 `twin-3d` 为 `native`，见 `web/src/platform/platform-config.js`）。cockpit/alarms/workorder/energy/equipment/network/admin/video 均由 `DEFAULT_LAYOUTS + card-registry + data-bindings` 渲染真实 API 卡片（失败回退 demo 占位）。
 - 视频/CCTV、AI 行为识别是占位。
 - topic-layer 电缆/管线/热网：**代码已支持真实路由**（`addNetwork` 优先用后端 `networkSegments`，`topic-layer-controller.js:93-96`）；仅无 `topic_layer_bindings` 数据时回退 3 段 bbox 占位 → 属**数据缺口**。
 - 站点迷你趋势图：**代码已接 `/api/stations/:code/history`**（`refreshStationHistory` → `historySeries`，`topic-layer-controller.js:331,337-343`）；仅无 telemetry 历史时回退快照占位 → 属**数据缺口**。
@@ -108,7 +108,7 @@
 
 **P2 · 数据与功能补齐**
 - ~~mock→DB 迁移~~ ✅ 完成：原 ~60 mock 实体端点已全部 DB 化（核心域关系表 + 长尾 43 资源经 `app_entities` JSONB 工厂，`b6652ac`/`7ebaf1e`/`7e73337`，前端契约不变）。`mock-api` 仅剩 6 个计算型 demo 聚合（weather 等，非实体），prod 默认关。【仅剩计算型聚合按需接真实源】
-- 18/19 平台菜单为 `skeleton` 卡片骨架（仅 `twin-3d` native）→ cockpit/alarms/workorder/video/energy 等功能补齐。【开发】
+- ~~18/19 平台菜单为 `skeleton` 卡片骨架~~ ✅ 已补齐：9 个菜单全部为卡片工作台（`status: live`，`twin-3d` native），alarms/workorder/energy/equipment 等均已接真实 API + demo 回退。【开发】
 - ~~topic-layer 真实路由~~ ✅ 代码已支持（用后端 `networkSegments`）；缺 `topic_layer_bindings` 拓扑数据。【客户数据】
 - ~~站点趋势 history~~ ✅ 代码已接 `/api/stations/:code/history`；缺 telemetry 历史数据。【客户数据】
 - 监控告警 `alertmanager.yml` 为示例 → 接企业微信/钉钉/飞书。【现场】

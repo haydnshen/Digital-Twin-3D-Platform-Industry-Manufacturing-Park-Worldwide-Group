@@ -483,6 +483,33 @@ async function ensureMqttUsers() {
         else if (r.status === 409) console.log(`[MQTT] MQTT 用户已存在 ${u.user_id}`);
         else console.warn(`[MQTT] 创建用户 ${u.user_id} 返回 ${r.status}: ${await r.text()}`);
     }
+
+    // 演示设备 air_compressor_02 需要发布权限：写入 built_in_database 授权规则
+    // （动态设备的同类授权在 ensureDeviceMqttUser 中完成；这里让 README 的
+    //  mosquitto_pub 演示账号在首次启动后即可直接发布，不再需要先“收到一条消息”）
+    if (process.env.DEVICE_DEMO_PASSWORD) {
+        try {
+            const ruleRes = await fetch(`${base}/authorization/sources/built_in_database/rules/users`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                body: JSON.stringify([{
+                    username: 'air_compressor_02',
+                    rules: [
+                        { topic: 'factory/zoneB/compressor2/telemetry', permission: 'allow', action: 'publish', qos: [0, 1, 2], retain: 'all' },
+                        { topic: 'factory/+/+/telemetry', permission: 'allow', action: 'publish', qos: [0, 1, 2], retain: 'all' },
+                        { topic: 'factory/+/+/+/+/telemetry', permission: 'allow', action: 'publish', qos: [0, 1, 2], retain: 'all' },
+                    ],
+                }]),
+            });
+            if (ruleRes.status === 204 || ruleRes.status === 201) {
+                console.log('[MQTT] 已授权演示设备 air_compressor_02 发布遥测');
+            } else {
+                console.warn(`[MQTT] 授权演示设备 air_compressor_02 返回 ${ruleRes.status}: ${await ruleRes.text()}`);
+            }
+        } catch (e) {
+            console.warn('[MQTT] 授权演示设备失败:', e.message);
+        }
+    }
 }
 
 // 设备首次上线时动态创建 MQTT 用户并授权其仅可发布自身遥测 topic
