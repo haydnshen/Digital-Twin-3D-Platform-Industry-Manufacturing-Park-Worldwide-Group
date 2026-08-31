@@ -7,7 +7,6 @@ import { createScene, createControls } from './core/scene.js';
 import { initLayout } from './ui/layout.js';
 import { buildLevel1Env, fitCameraToBox } from './levels/level1-env.js';
 import { buildLevel4Assets } from './levels/level4-assets.js';
-import { createLevelManager } from './levels/level-manager.js';
 import { createViewPresetManager, getDefaultPresets } from './three-utils/view-presets.js';
 import { createClippingManager } from './three-utils/clipping.js';
 import { createExplodeController } from './three-utils/explode.js';
@@ -35,7 +34,7 @@ import { createAlarmPanel } from './ui/alarm-panel.js';
 import { initMap, openMapAt, searchSiteCandidates } from './ui/map.js';
 import { showPlatformModal } from './ui/modal.js';
 import { FactoryCoreSchema as Schema } from './data/schema.js';
-import { DEMO_SITE_DIRECTORY, buildSceneGeoJson, getSiteScene } from './data/site-scenes.js';
+import { DEMO_SITE_DIRECTORY, getSiteScene, getCampusSource } from './data/site-scenes.js';
 import { initPlatformShell } from './platform/platform-shell.js';
 
 // ── 登录/注册门禁（强制登录）──
@@ -140,13 +139,35 @@ const { scene, camera } = createScene();
 const controls = createControls(camera, renderer.domElement);
 
 // ── Stage 2 · Level 1 园区白模 (footprint+height 拉伸 + clay NodeMaterial) ───
-scene.add(new THREE.GridHelper(600, 60, 0x2a5f66, 0x163238));
+let campusGrid = new THREE.GridHelper(600, 60, 0x2a5f66, 0x163238);
+scene.add(campusGrid);
 let activeSite = DEMO_SITE_DIRECTORY[0];
 let activeScene = getSiteScene(activeSite);
-const level1 = await buildLevel1Env(buildSceneGeoJson(activeScene));
+const level1 = await buildLevel1Env(getCampusSource(activeScene));
 let currentBbox = level1.bbox;
 scene.add(level1.group);
 fitCameraToBox(camera, controls, level1.bbox);
+tuneSceneForExtent(level1.bbox);
+
+// ── 真实园区可达数公里级：雾/网格/阴影相机/缩放上限按园区尺度自适应 ─────────
+function tuneSceneForExtent(box) {
+  const size = box.getSize(new THREE.Vector3());
+  const r = Math.max(300, Math.max(size.x, size.z) * 0.75);
+  if (scene.fog) { scene.fog.near = r * 1.2; scene.fog.far = r * 8; }
+  controls.maxDistance = r * 5;
+  const key = scene.children.find((o) => o.isDirectionalLight && o.castShadow);
+  if (key) {
+    const s = r * 1.1;
+    Object.assign(key.shadow.camera, { left: -s, right: s, top: s, bottom: -s, far: s * 6 + 500 });
+    key.shadow.camera.updateProjectionMatrix();
+  }
+  scene.remove(campusGrid);
+  campusGrid?.dispose?.();
+  campusGrid = new THREE.GridHelper(r * 4, 48, 0x2a5f66, 0x163238);
+  scene.add(campusGrid);
+  const ground = scene.getObjectByName('ground');
+  if (ground) ground.scale.setScalar(Math.max(1, (r * 6) / 4000));
+}
 
 // ── Stage 3 · Level 4 海量设备 (BatchedMesh) 铺在园区地面 ────────────────────
 const _size = level1.bbox.getSize(new THREE.Vector3());
@@ -163,7 +184,7 @@ let env = { group: level1.group, buildings: level1.buildings, batched: level4.me
 let cadPlane = null;
 
 // ── [TWIN-FUSION] 静态优先：?cad=1 且存在 /models/asset_tree_core.json → CAD 引擎接管 env
-// env 是 let 且各闭包(topicLayers/levelManager/picking)惰性读取 → 此处替换会传播到全应用。
+// env 是 let 且各闭包(topicLayers/picking)惰性读取 → 此处替换会传播到全应用。
 let twinEngine = null;
 const _cadOn = new URLSearchParams(location.search).has('cad');
 let _cadManifest = false;
@@ -191,6 +212,13 @@ if (_cadOn && _cadManifest) {
 function registerSceneAssetSlots() {
   FactoryCoreSchema.assetSlots.clear();
   (env.buildings || []).forEach((mesh) => {
+    if (mesh.userData?.kind === 'building-batched') {
+      // 合并白模：逐栋元数据展开为槽位，object 指向合并 mesh + buildingIndex 定位
+      mesh.userData.meta.forEach((m, i) => {
+        if (m.assetCode) FactoryCoreSchema.assetSlots.set(m.assetCode, { kind: 'building', object: mesh, buildingIndex: i, center: m.center, height: m.height, radius: m.radius, name: m.name || m.assetCode });
+      });
+      return;
+    }
     const code = mesh.userData?.assetCode;
     if (code) FactoryCoreSchema.assetSlots.set(code, { kind: 'building', object: mesh, name: mesh.userData.name || code });
   });
@@ -219,7 +247,6 @@ refreshPersistedSlotBindings();
 const selectedCard = document.getElementById('selected-card');
 let overview = null;
 let topicLayers = null;
-let levelManager = null;
 let objectStatusPanel = null;
 
 function updateSiteHud(site, siteScene, buildingCount, deviceCount) {
@@ -235,7 +262,7 @@ function updateSiteHud(site, siteScene, buildingCount, deviceCount) {
 }
 
 // 资产树上传 → 自动生成白模建筑 + 设备方盒 (真实数据驱动场景)
-updateSiteHud(activeSite, activeScene, level1.buildings.length, level4.count);
+updateSiteHud(activeSite, activeScene, level1.buildingCount, level4.count);
 
 function disposeObject(root) {
   root?.traverse?.((o) => {
@@ -253,7 +280,7 @@ async function loadSiteScene(site) {
   disposeObject(env.group);
   disposeObject(env.batched);
 
-  const built = await buildLevel1Env(buildSceneGeoJson(activeScene));
+  const built = await buildLevel1Env(getCampusSource(activeScene));
   scene.add(built.group);
   const size = built.bbox.getSize(new THREE.Vector3());
   const center = built.bbox.getCenter(new THREE.Vector3());
@@ -268,11 +295,12 @@ async function loadSiteScene(site) {
   refreshPersistedSlotBindings();
   currentBbox = built.bbox;
   fitCameraToBox(camera, controls, built.bbox);
-  selectedCard && (selectedCard.innerHTML = `<strong>${activeScene.title}</strong><br><span>${activeScene.description}</span><br><span>基地: ${activeSite.siteCode || activeSite.site_code || '--'} · 单体: ${built.buildings.length} · 设备: ${assets.count}</span>`);
+  tuneSceneForExtent(built.bbox);
+  selectedCard && (selectedCard.innerHTML = `<strong>${activeScene.title}</strong><br><span>${activeScene.description}</span><br><span>基地: ${activeSite.siteCode || activeSite.site_code || '--'} · 单体: ${built.buildingCount} · 设备: ${assets.count}</span>`);
   overview?.setActiveSite(activeSite);
   platformShell?.refresh();
   objectStatusPanel?.setSelection(null);
-  updateSiteHud(activeSite, activeScene, built.buildings.length, assets.count);
+  updateSiteHud(activeSite, activeScene, built.buildingCount, assets.count);
   topicLayers?.rebuild();
   return { built, assets };
 }
@@ -291,6 +319,7 @@ function applyAssetTree(text) {
   refreshPersistedSlotBindings();
   currentBbox = built.bbox;
   fitCameraToBox(camera, controls, built.bbox);
+  tuneSceneForExtent(built.bbox);
   selectedCard && (selectedCard.innerHTML = '<span>未选中对象</span>');
   objectStatusPanel?.setSelection(null);
   return built.counts;
@@ -384,12 +413,40 @@ function dimAllBuildingsExcept(except, fadeCarpet) {
 function clearFocus() {
   for (const b of env.buildings) { if (b.userData._orig) { b.material = b.userData._orig; b.userData._orig = null; } }
   if (env.batched && env.batched.material) env.batched.material.opacity = 1;
+  clearBuildingHighlight();
+}
+
+// ── 合并白模逐栋高亮：按建筑索引重建轮廓拉伸高亮罩（半透明描边效果） ──────────
+let buildingHighlight = null;
+function clearBuildingHighlight() {
+  if (buildingHighlight) {
+    scene.remove(buildingHighlight);
+    buildingHighlight.geometry.dispose();
+    buildingHighlight.material.dispose();
+    buildingHighlight = null;
+  }
+}
+function showBuildingHighlight(index, batchedMesh) {
+  clearBuildingHighlight();
+  const m = batchedMesh?.userData?.meta?.[index];
+  if (!m?.footprint?.length) return;
+  const shape = new THREE.Shape();
+  m.footprint.forEach(([x, z], i) => { if (i === 0) shape.moveTo(x, z); else shape.lineTo(x, z); });
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: m.height + 0.6, bevelEnabled: false, curveSegments: 1 });
+  geo.rotateX(-Math.PI / 2);
+  buildingHighlight = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x63e3eb, transparent: true, opacity: 0.4, depthWrite: false }));
+  buildingHighlight.renderOrder = 2;
+  scene.add(buildingHighlight);
 }
 
 // ── 相机 45°斜俯视飞向目标 (补间动画) ───────────────────────────────────────
 let camTween = null;
 function flyTo(targetVec, dist) {
   const dir = new THREE.Vector3(1, 1.25, 1).normalize();
+  // 全景 fit 会把 near 抬得很远，近距聚焦时必须回收，否则近景被裁剪
+  camera.near = Math.max(0.5, dist / 40);
+  camera.far = Math.max(camera.far, dist * 60);
+  camera.updateProjectionMatrix();
   camTween = { fromP: camera.position.clone(), toP: targetVec.clone().add(dir.multiplyScalar(dist)), fromT: controls.target.clone(), toT: targetVec.clone(), t: 0 };
 }
 function buildingDist(mesh) {
@@ -433,30 +490,40 @@ function updateSelectionUI(sel) {
   selectedCard && (selectedCard.innerHTML = `<strong>${sel.name}</strong><br><span>ID: ${sel.deviceId || '--'} · ${sel.type || sel.kind}</span>`);
   objectStatusPanel?.setSelection(sel);
   updateTelemetrySubscription(sel.deviceId || null);
-  if (sel.kind === 'building' && sel.object && levelManager?.state.level === 'L1') {
-    dimAllBuildingsExcept(sel.object, true);
-    toggleBuildingXray(sel.object);
-    flyTo(sel.object.position.clone(), buildingDist(sel.object));
+  if (sel.kind === 'building' && sel.object) {
+    if (sel.object.userData?.kind === 'building-batched') {
+      // 合并白模：高亮罩 + 飞向该栋（不做下钻）；距离按平面半径，大厂房也能完整入镜
+      showBuildingHighlight(sel.buildingIndex, sel.object);
+      dimAllBuildingsExcept(null, true);
+      if (sel.center) flyTo(sel.center, Math.max((sel.radius || 30) * 2.6, 50));
+    } else {
+      dimAllBuildingsExcept(sel.object, true);
+      toggleBuildingXray(sel.object);
+      flyTo(sel.object.position.clone(), buildingDist(sel.object));
+    }
   } else if (sel.kind === 'device') {
     dimAllBuildingsExcept(null, false);
     if (sel.instanceId != null) flyToInstance(sel.instanceId);
   }
 }
 function handlePick(sel) {
-  // LevelManager 消费 building/floor/room 并做层级切换；其余透传给 UI
-  if (sel && (sel.kind === 'building' || sel.kind === 'floor' || sel.kind === 'room' || sel.kind === 'room-device')) {
-    levelManager?.handlePick(sel);
-  } else {
-    updateSelectionUI(sel);
-  }
+  // 单层级展示（下钻已取消）：全部选中事件直接走 UI 刷新
+  updateSelectionUI(sel);
 }
-setupPicking({ renderer, camera, getTargets: () => levelManager?.getPickTargets() || { batched: env.batched, buildings: env.buildings, topicLines: topicLayers?.getPickTargets() || [] }, onPick: handlePick });
+setupPicking({ renderer, camera, getTargets: () => ({ batched: env.batched, buildings: env.buildings, topicLines: topicLayers?.getPickTargets() || [] }), onPick: handlePick });
 
 // ── 左下角搜索：园区/车间/产线/设备 → 定位并 45°俯视 ────────────────────────
 const sInput = document.getElementById('search-input');
 const sRes = document.getElementById('search-results');
 function searchIndex() {
-  const items = env.buildings.map((b) => ({ label: b.userData.name || b.userData.assetCode, id: b.userData.assetCode, kind: '建筑/车间', object: b }));
+  const items = [];
+  for (const b of env.buildings || []) {
+    if (b.userData?.kind === 'building-batched') {
+      b.userData.meta.forEach((m, i) => items.push({ label: m.name || m.assetCode, id: m.assetCode, kind: '建筑/车间', object: b, buildingIndex: i, center: m.center, height: m.height, radius: m.radius }));
+    } else {
+      items.push({ label: b.userData.name || b.userData.assetCode, id: b.userData.assetCode, kind: '建筑/车间', object: b });
+    }
+  }
   Schema.instanceMap.forEach((meta, instId) => items.push({ label: meta.deviceId, id: meta.deviceId, kind: '设备', instanceId: instId, type: meta.type }));
   return items;
 }
@@ -464,7 +531,7 @@ function searchIndex() {
 function focusAssetByCode(assetCode) {
   const slot = FactoryCoreSchema.assetSlots.get(assetCode);
   if (slot?.kind === 'building' && slot.object) {
-    handlePick({ kind: 'building', name: slot.name || assetCode, deviceId: assetCode, object: slot.object });
+    handlePick({ kind: 'building', name: slot.name || assetCode, deviceId: assetCode, object: slot.object, buildingIndex: slot.buildingIndex, center: slot.center, height: slot.height, radius: slot.radius });
     return;
   }
   if (slot?.kind === 'device') {
@@ -562,7 +629,7 @@ sInput?.addEventListener('input', () => {
   [...sRes.children].forEach((el, i) => {
     el.onclick = () => {
       const h = hits[i]; sInput.value = h.label; sRes.innerHTML = '';
-      if (h.object) handlePick({ kind: 'building', name: h.label, deviceId: h.id, object: h.object });
+      if (h.object) handlePick({ kind: 'building', name: h.label, deviceId: h.id, object: h.object, buildingIndex: h.buildingIndex, center: h.center, height: h.height });
       else handlePick({ kind: 'device', name: h.label, deviceId: h.id, type: h.type, instanceId: h.instanceId });
     };
   });
@@ -588,7 +655,7 @@ function installSiteAwareSearch() {
         if (h.site) {
           openMapAt(h.lat, h.lon, `<b>${h.label}</b><br>${h.address || ''}`, { site: h.site });
         } else if (h.object) {
-          handlePick({ kind: 'building', name: h.label, deviceId: h.id, object: h.object });
+          handlePick({ kind: 'building', name: h.label, deviceId: h.id, object: h.object, buildingIndex: h.buildingIndex, center: h.center, height: h.height, radius: h.radius });
         } else {
           handlePick({ kind: 'device', name: h.label, deviceId: h.id, type: h.type, instanceId: h.instanceId });
         }
@@ -687,14 +754,6 @@ topicLayers = createTopicLayerController({
   onFocusAsset: focusAssetByCode,
 });
 
-levelManager = createLevelManager({
-  scene,
-  camera,
-  controls,
-  getEnv: () => ({ ...env, currentBbox }),
-  onPick: (sel) => updateSelectionUI(sel),
-});
-
 const viewPresetManager = createViewPresetManager({ camera, controls });
 const clippingManager = createClippingManager(scene);
 const explodeController = createExplodeController(scene);
@@ -726,8 +785,6 @@ let fpsHintEl = null;
 let placingAnnotation = false;
 
 function getActiveExplodeGroup() {
-  if (levelManager?.state.level === 'L2' && levelManager.l2?.group) return levelManager.l2.group;
-  if (levelManager?.state.level === 'L3' && levelManager.l3?.group) return levelManager.l3.group;
   return scene;
 }
 
@@ -950,14 +1007,18 @@ if (mobileMenuToggle) {
   });
 }
 
-// ESC / 点击"L1 园区宏观"按钮回到 L1
+// ESC / 点击"复位园区视角"按钮回到园区全景
+function resetCampusView() {
+  fitCameraToBox(camera, controls, currentBbox, 1.4);
+  tuneSceneForExtent(currentBbox);
+}
 function bindBackToCampus() {
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { levelManager?.backToCampus(); updateSelectionUI(null); }
+    if (e.key === 'Escape') { updateSelectionUI(null); resetCampusView(); }
   });
   document.querySelector('[data-level="park"]')?.addEventListener('click', () => {
-    levelManager?.backToCampus();
     updateSelectionUI(null);
+    resetCampusView();
   });
 }
 bindBackToCampus();
@@ -1187,54 +1248,15 @@ function loadAnnotations() {
 }
 loadAnnotations();
 
-// 层级联动：L1 园区 / L2 单体 / L3 楼层 / L4 设备
+// 视图控制：公开展示仅保留园区鸟瞰单层级（L2-L4 下钻功能已取消）
 function handleLevel(level) {
-  const env = getEnv();
   if (level === 'park' || level === 'campus' || level === 'L1') {
-    levelManager?.backToCampus();
-    showToast('已回到 L1 园区宏观');
+    showToast('已复位园区鸟瞰视角');
     if (env.batched) env.batched.visible = true;
-    updateSiteHud(activeSite, activeScene, env.buildings?.length || 0, level4.count);
-    return;
-  }
-  if (level === 'building' || level === 'L2') {
-    const building = levelManager?.state?.building;
-    if (building) {
-      levelManager?.enterBuilding(building);
-      showToast(`进入 L2 厂房单体：${building.userData?.name || ''}`);
-    } else if (env.buildings?.length) {
-      levelManager?.enterBuilding(env.buildings[0]);
-      showToast(`进入 L2 厂房单体：${env.buildings[0].userData?.name || ''}`);
-    } else {
-      showToast('当前场景没有可用建筑，请先上传资产树', { type: 'warn' });
-    }
-    if (env.batched) env.batched.visible = false;
-    return;
-  }
-  if (level === 'floor' || level === 'L3') {
-    const floor = levelManager?.state?.floor;
-    if (floor) {
-      levelManager?.enterFloor(floor);
-      showToast(`进入 L3 楼层剖切：${floor.userData?.name || ''}`);
-    } else if (levelManager?.l2?.floors?.length) {
-      levelManager?.enterFloor(levelManager.l2.floors[0]);
-      showToast(`进入 L3 楼层剖切：${levelManager.l2.floors[0].userData?.name || ''}`);
-    } else {
-      showToast('请先进入 L2 并选择楼层', { type: 'warn' });
-    }
-    if (env.batched) env.batched.visible = false;
-    return;
-  }
-  if (level === 'asset' || level === 'L4') {
-    levelManager?.backToCampus();
-    if (env.group) env.group.visible = false;
-    if (env.batched) {
-      env.batched.visible = true;
-      env.batched.material.opacity = 1;
-      env.batched.material.transparent = false;
-    }
-    showToast('进入 L4 海量设备视图');
-    return;
+    let count = 0;
+    for (const b of env.buildings || []) count += b.userData?.kind === 'building-batched' ? b.userData.meta.length : 1;
+    updateSiteHud(activeSite, activeScene, count, level4.count);
+    resetCampusView();
   }
 }
 

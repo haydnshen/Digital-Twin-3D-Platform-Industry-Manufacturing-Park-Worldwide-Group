@@ -3,8 +3,9 @@ const M_PER_DEG_LAT = 111320;
 const SITE_SCENES = {
   'SITE-EAST-01': {
     sceneKey: 'SITE-EAST-01',
-    title: '苏州总部园区',
-    description: '总部园区，沿用现有白模型风格，办公、研发、中试、仓储均衡分布。',
+    title: '苏州工业园区',
+    description: '基于 OpenStreetMap 真实建筑轮廓生成的轻量化白模（数据 © OpenStreetMap 贡献者），园区产业带实景三维鸟瞰。',
+    realGeojson: 'fixtures/suzhou-industrial-park.geojson',
     deviceCount: 1200,
     origin: [120.585, 31.298],
     buildings: [
@@ -87,14 +88,14 @@ const SITE_SCENES = {
 export const DEMO_SITE_DIRECTORY = [
   {
     siteCode: 'SITE-EAST-01',
-    name: '苏州总部园区',
+    name: '苏州工业园区',
     region: '华东',
-    address: '江苏省苏州市示范园区',
+    address: '江苏省苏州市苏州工业园区',
     lat: 31.298,
     lon: 120.585,
     sceneKey: 'SITE-EAST-01',
     overviewRef: 'demo/site-suzhou-hq',
-    keywords: ['苏州', '华东', '总部', '江苏'],
+    keywords: ['苏州', '华东', '总部', '江苏', '真实地图', '工业园区'],
   },
   {
     siteCode: 'SITE-SOUTH-02',
@@ -163,6 +164,15 @@ export function buildSceneGeoJson(scene) {
     },
   }));
   return { type: 'FeatureCollection', note: scene.description, features };
+}
+
+// L1 白模数据源：配置了 realGeojson 的站点走"真实园区轻量资产优先、内置合成场景兜底"；
+// 其余站点直接用内置合成场景（离线可用，零网络依赖）。
+export function getCampusSource(scene) {
+  if (scene.realGeojson) {
+    return { url: `${import.meta.env.BASE_URL}${scene.realGeojson}`, fallback: buildSceneGeoJson(scene) };
+  }
+  return buildSceneGeoJson(scene);
 }
 
 function metersToLonLat([lon0, lat0], x, z) {

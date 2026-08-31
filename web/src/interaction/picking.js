@@ -1,9 +1,8 @@
 import * as THREE from 'three';
 import { FactoryCoreSchema } from '../data/schema.js';
 import { pulseInstance } from '../levels/level4-assets.js';
-import { pulseRoomDevice } from '../levels/level3-room.js';
 
-// 拾取：区分"点击"与"拖拽(轨道旋转)"，并识别 L1/L2/L3/L4 对象。
+// 拾取：区分"点击"与"拖拽(轨道旋转)"，识别园区建筑(合并白模)、设备地毯与专题管段。
 export function setupPicking({ renderer, camera, getTargets, onPick }) {
   const raycaster = new THREE.Raycaster();
   raycaster.params.Line.threshold = 4;
@@ -37,21 +36,7 @@ export function setupPicking({ renderer, camera, getTargets, onPick }) {
       }
     }
 
-    // L3 房间设备 BatchedMesh
-    if (batched && batched.userData?.deviceMap) {
-      const hits = raycaster.intersectObject(batched, true);
-      if (hits.length) {
-        const instanceId = hits[0].batchId;
-        const meta = batched.userData.deviceMap.get(instanceId);
-        if (meta) {
-          pulseRoomDevice(batched, instanceId);
-          onPick && onPick({ kind: 'room-device', deviceId: meta.deviceId, name: meta.name || meta.deviceId, type: meta.type, instanceId, object: batched });
-          return;
-        }
-      }
-    }
-
-    // L4 海量设备 BatchedMesh
+    // L4 海量设备 BatchedMesh（园区地面设备地毯）
     if (batched) {
       const hits = raycaster.intersectObject(batched, true);
       if (hits.length) {
@@ -65,19 +50,23 @@ export function setupPicking({ renderer, camera, getTargets, onPick }) {
       }
     }
 
-    // 建筑 / 楼层 / 房间
+    // 建筑：合并白模(face→aBldg 反查逐栋元数据) 或逐栋独立网格(资产树上传路径)
     if (buildings.length) {
       const bHits = raycaster.intersectObjects(buildings, false);
       if (bHits.length) {
         const ud = bHits[0].object.userData || {};
-        if (ud.kind === 'floor') {
-          onPick && onPick({ kind: 'floor', deviceId: ud.assetCode, name: ud.name, floorIndex: ud.floorIndex, object: bHits[0].object });
-        } else if (ud.kind === 'room') {
-          onPick && onPick({ kind: 'room', deviceId: ud.roomCode || ud.assetCode, name: ud.name, object: bHits[0].object });
+        if (ud.kind === 'building-batched') {
+          const attr = bHits[0].object.geometry.attributes.aBldg;
+          const idx = attr ? Math.round(attr.getX(bHits[0].face.a)) : -1;
+          const m = ud.meta?.[idx];
+          if (m) {
+            onPick && onPick({ kind: 'building', deviceId: m.assetCode, name: m.name || m.assetCode, object: bHits[0].object, buildingIndex: idx, center: m.center, height: m.height, radius: m.radius });
+            return;
+          }
         } else {
           onPick && onPick({ kind: 'building', deviceId: ud.assetCode, name: ud.name || ud.assetCode, object: bHits[0].object });
+          return;
         }
-        return;
       }
     }
   }

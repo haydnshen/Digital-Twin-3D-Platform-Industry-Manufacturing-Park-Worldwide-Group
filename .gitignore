@@ -66,6 +66,15 @@ desktop.ini
 # 彻底封锁模型、视频和静态资源目录。既防止撑爆 Git 仓库，更死死卡住 AI Token 的吞噬黑洞！
 public/
 src/assets/
+# —— 公开展示轻量数据白名单：仅放行 fixtures 演示 GeoJSON 与 vendor 解码器（draco/basis）——
+# 其余静态资产与重型 GIS/模型维持封锁；真实园区白模数据由 web/scripts/fetch-park-footprints.mjs 生成
+!web/public/
+web/public/*
+!web/public/fixtures/
+!web/public/fixtures/*.geojson
+!web/public/vendor/
+!web/public/vendor/**
+src/assets/
 .assets/
 *.gltf
 *.glb

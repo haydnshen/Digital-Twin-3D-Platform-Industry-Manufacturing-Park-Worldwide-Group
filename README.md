@@ -96,6 +96,15 @@ docker compose -f docker-compose.prod.yml up -d --build
 
 > 上线最小闭环：预检通过 → 启动 → `curl http://localhost:3000/api/readiness` 返回 `ready=true` → 登录 `super`/`admin` 强制改密 → 发一条 MQTT 遥测验证入库与三维联动 → 防火墙只放 `8443`（1883 仅限边缘网关来源 IP）。详见 `DEPLOYMENT_READINESS.md`。
 
+### 公开演示页（Vercel 轻量化白模）
+
+`web/` 前端可单独部署为**零后端公开展示页**（Vercel 等）：默认场景"苏州工业园区"基于 OpenStreetMap 真实建筑轮廓生成轻量化白模（1500+ 栋，约 358KB），接口层自动回落内置 Mock 数据（页面右上角出现"演示数据 · DEMO"角标），游客无需登录即可浏览。
+
+- 公开页仅含 Level 1 园区鸟瞰；下钻/资产上传/真实遥测等完整能力属于**本地/现场部署**形态
+- 白模数据再生成：`cd web && node scripts/fetch-park-footprints.mjs`（Overpass API，可改 `BBOX` 换任意园区）
+- 数据来源与署名：建筑轮廓 © OpenStreetMap 贡献者（ODbL）；高度缺失建筑按占地面积分级估算
+- 安全响应头（CSP 等）见 `vercel.json`
+
 ### 镜像发布 / 在线演示
 
 推送 `v*` 标签或在 GitHub Actions 手动触发 `Publish backend image`，即可把自包含后端镜像（内置 `web-dist`）发布到 **GHCR**：
