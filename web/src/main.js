@@ -13,8 +13,8 @@ import { createExplodeController } from './three-utils/explode.js';
 import { createAnnotationManager } from './three-utils/annotations.js';
 import { createMeasurementTool } from './three-utils/measurement.js';
 import { createXrayController } from './three-utils/xray.js';
-import { createFpsRoam } from './three-utils/fps-roam.js';
 import { createDayNightController } from './three-utils/day-night.js';
+import { createCockpitDock } from './ui/cockpit-dock.js';
 import { createPointTagManager } from './three-utils/point-tags.js';
 import { createAlarmFlasher } from './three-utils/alarm-flash.js';
 import { fetchViewPresets, saveAnnotation, fetchAnnotations, fetchInspectionRoutes } from './data/data-client.js';
@@ -159,11 +159,10 @@ scene.add(level1.group);
 fitCameraToBox(camera, controls, level1.bbox);
 tuneSceneForExtent(level1.bbox);
 
-// ── 真实园区可达数公里级：雾/网格/阴影相机/缩放上限按园区尺度自适应 ─────────
+// ── 真实园区可达数公里级：网格/阴影相机/缩放上限按园区尺度自适应（雾程由 day-night 控制器统一管理） ─────────
 function tuneSceneForExtent(box) {
   const size = box.getSize(new THREE.Vector3());
   const r = Math.max(300, Math.max(size.x, size.z) * 0.75);
-  if (scene.fog) { scene.fog.near = r * 1.2; scene.fog.far = r * 8; }
   controls.maxDistance = r * 5;
   const key = scene.children.find((o) => o.isDirectionalLight && o.castShadow);
   if (key) {
@@ -312,6 +311,7 @@ async function loadSiteScene(site) {
   objectStatusPanel?.setSelection(null);
   updateSiteHud(activeSite, activeScene, built.buildingCount, assets.count);
   topicLayers?.rebuild();
+  cockpitDock?.rebuild(); // 驾驶舱数值基线随站点切换（苏州制造体量 ↔ 德国化工体量）
   return { built, assets };
 }
 
@@ -655,7 +655,7 @@ function installSiteAwareSearch() {
 
   function renderHits(hits) {
     if (!hits.length) {
-      sRes.innerHTML = '<div class="sb-empty">没有找到候选，试试 华东 / 江苏 / 苏州 / 华南 / 广东 / 深圳</div>';
+      sRes.innerHTML = '<div class="sb-empty">没有找到候选，试试 苏州 / 华东 / 德国 / 欧洲 / 海外</div>';
       return;
     }
     sRes.innerHTML = hits.map((h, i) => `<div class="sb-item" data-i="${i}"><b>${h.label}</b><span>${h.kind}</span></div>`).join('');
@@ -760,8 +760,15 @@ topicLayers = createTopicLayerController({
   getSite: () => activeSite,
   getOverview: () => overview,
   alarmBody: null,
-  energyDock: document.getElementById('energy-dock'),
+  // 底部 dock 改由驾驶舱模块（电力/能源/热网）接管，主题层不再占用
+  energyDock: null,
   onFocusAsset: focusAssetByCode,
+});
+
+// 底部驾驶舱 dock：电力 / 能源 / 热网 三块常驻面板（本地实时模拟，按园区体量校准）
+const cockpitDock = createCockpitDock({
+  dockEl: document.getElementById('energy-dock'),
+  getSite: () => activeSite,
 });
 
 const viewPresetManager = createViewPresetManager({ camera, controls });
@@ -774,24 +781,19 @@ const pointTagManager = createPointTagManager({ scene, camera });
 const alarmFlasher = createAlarmFlasher(scene);
 // [TWIN-FUSION] 引擎延后接线：平台 alarmFlasher/topicLayers 此时才创建
 twinEngine?.attach({ alarmFlasher, topicLayers });
-const fpsRoam = createFpsRoam({
+const dayNightController = createDayNightController({
+  scene,
+  renderer,
   camera,
-  domElement: renderer.domElement,
-  onStart: () => {
-    controls.enabled = false;
-    renderer.domElement.classList.add('fps-active');
-    showFpsHint(true);
-  },
-  onStop: () => {
-    controls.enabled = true;
-    controls.update();
-    renderer.domElement.classList.remove('fps-active');
-    showFpsHint(false);
+  // 雾程随园区实际尺度伸缩：真实园区（数公里）与合成小场景都能获得正确的景深氛围
+  getFogExtent: () => {
+    const r = Math.max(120, Math.hypot(currentBbox.max.x - currentBbox.min.x, currentBbox.max.z - currentBbox.min.z) / 2);
+    return { near: r * 1.1, far: r * 6.5 };
   },
 });
-const dayNightController = createDayNightController({ scene, renderer, camera });
+// 初始即应用夜间预设（近黑天空 + 低照度），而非默认场景的中间态灰
+dayNightController.refresh();
 let activeExplodeGroup = scene;
-let fpsHintEl = null;
 let placingAnnotation = false;
 
 function getActiveExplodeGroup() {
@@ -1021,6 +1023,7 @@ if (mobileMenuToggle) {
 function resetCampusView() {
   fitCameraToBox(camera, controls, currentBbox, 1.4);
   tuneSceneForExtent(currentBbox);
+  dayNightController.refresh(); // 站点/视角复位后按新园区尺度重算雾程
 }
 function bindBackToCampus() {
   document.addEventListener('keydown', (e) => {
@@ -1033,21 +1036,7 @@ function bindBackToCampus() {
 }
 bindBackToCampus();
 
-function showFpsHint(show) {
-  if (show) {
-    if (!fpsHintEl) {
-      fpsHintEl = document.createElement('div');
-      fpsHintEl.className = 'fps-hint';
-      fpsHintEl.textContent = 'WASD 移动 · 鼠标转向 · ESC 退出漫游';
-      stageEl.appendChild(fpsHintEl);
-    }
-    fpsHintEl.hidden = false;
-  } else if (fpsHintEl) {
-    fpsHintEl.hidden = true;
-  }
-}
-
-// 3D 工具栏：视角预设、剖切、爆炸图、标注、测量、X-Ray、漫游、日间/夜间/天气
+// 3D 工具栏：视角预设、剖切、爆炸图、标注、测量、X-Ray、日间/夜间
 function init3DTools() {
   const bar = document.createElement('div');
   bar.className = 'dt3d-tools';
@@ -1056,15 +1045,12 @@ function init3DTools() {
     <select id="view-preset-select" title="视角预设"><option value="">视角预设</option></select>
     <button id="xray-toggle" type="button" title="X-Ray 透视">X-Ray</button>
     <button id="point-tags-toggle" type="button" title="实时测点标签">测点</button>
-    <button id="fps-roam-toggle" type="button" title="第一人称漫游">漫游</button>
     <div class="dt3d-dropdown" data-dropdown="env">
-      <button type="button" class="dt3d-dropdown-trigger" title="日间/夜间/天气">环境特效 ▾</button>
+      <button type="button" class="dt3d-dropdown-trigger" title="日间/夜间">环境特效 ▾</button>
       <div class="dt3d-dropdown-menu">
         <div class="dt3d-group-row">
           <button id="mode-day" type="button" title="日间">日间</button>
           <button id="mode-night" type="button" title="夜间">夜间</button>
-          <button id="mode-rain" type="button" title="雨天">雨</button>
-          <button id="mode-fog" type="button" title="雾天">雾</button>
         </div>
       </div>
     </div>
@@ -1161,18 +1147,11 @@ function init3DTools() {
     bar.querySelector('#xray-toggle').classList.toggle('active', active);
   };
 
-  // FPS roam wiring
-  bar.querySelector('#fps-roam-toggle').onclick = () => {
-    if (fpsRoam.active) fpsRoam.stop();
-    else fpsRoam.start();
-    bar.querySelector('#fps-roam-toggle').classList.toggle('active', fpsRoam.active);
-  };
-
-  // Day / night / weather wiring
-  ['day', 'night', 'rain', 'fog'].forEach((m) => {
+  // Day / night wiring
+  ['day', 'night'].forEach((m) => {
     bar.querySelector(`#mode-${m}`).onclick = () => {
       dayNightController.setMode(m);
-      ['day', 'night', 'rain', 'fog'].forEach((n) => bar.querySelector(`#mode-${n}`).classList.toggle('active', n === m));
+      ['day', 'night'].forEach((n) => bar.querySelector(`#mode-${n}`).classList.toggle('active', n === m));
     };
   });
 
@@ -1437,12 +1416,9 @@ renderer.render(scene, camera); // 显式首帧，确保即使 rAF 异常也有�
 let lastFrameTime = performance.now();
 renderer.setAnimationLoop(() => {
   const now = performance.now();
-  const delta = Math.min(0.05, (now - lastFrameTime) / 1000);
   lastFrameTime = now;
 
-  if (fpsRoam.active) {
-    fpsRoam.update(delta);
-  } else if (camTween) {
+  if (camTween) {
     camTween.t = Math.min(1, camTween.t + 0.045);
     const k = camTween.t < 0.5 ? 2 * camTween.t * camTween.t : 1 - Math.pow(-2 * camTween.t + 2, 2) / 2; // easeInOut
     camera.position.lerpVectors(camTween.fromP, camTween.toP, k);
@@ -1452,7 +1428,6 @@ renderer.setAnimationLoop(() => {
   } else {
     controls.update();                       // 仅非补间时让 controls 接管
   }
-  dayNightController.update(delta);
   measurementTool.updateLabels();
   pointTagManager.update();
   renderer.render(scene, camera);

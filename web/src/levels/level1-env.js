@@ -17,6 +17,27 @@ async function loadFeatures(source) {
   return source.features || [];
 }
 
+// 路网渲染：全部道路合并为单个 LineSegments（1 次 draw call），贴地微抬避免 z-fighting。
+// 道路只在深色模式下作为浅色"蓝图线"呈现，为鸟瞰图提供园区肌理与方位感。
+function buildRoadLayer(roadFeatures, project) {
+  const positions = [];
+  for (const f of roadFeatures) {
+    if (f.geometry?.type !== 'LineString') continue;
+    const pts = f.geometry.coordinates.map(([lon, lat]) => project(lon, lat));
+    for (let i = 0; i < pts.length - 1; i += 1) {
+      positions.push(pts[i][0], 0.12, pts[i][1], pts[i + 1][0], 0.12, pts[i + 1][1]);
+    }
+  }
+  if (!positions.length) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
+  const mat = new THREE.LineBasicMaterial({ color: 0x4a7d94, transparent: true, opacity: 0.55 });
+  const lines = new THREE.LineSegments(geo, mat);
+  lines.name = 'park-roads';
+  lines.userData = { kind: 'roads' };
+  return lines;
+}
+
 // source: FeatureCollection | {url, fallback} | {features}
 export async function buildLevel1Env(source) {
   const group = new THREE.Group();
@@ -92,6 +113,17 @@ export async function buildLevel1Env(source) {
     mesh.userData = { kind: 'building-batched', meta };
     group.add(mesh);
     buildings = [mesh];
+  }
+
+  // 路网图层：与建筑共用同一投影中心；失败不阻断主流程
+  try {
+    const roadFeatures = await loadFeatures(source?.roadsUrl);
+    if (roadFeatures.length) {
+      const roads = buildRoadLayer(roadFeatures, project);
+      if (roads) group.add(roads);
+    }
+  } catch (e) {
+    console.warn('[level1] 路网加载失败（忽略）:', e.message);
   }
 
   // 包围盒，供相机框选；白模为空时给默认盒，避免相机 NaN。

@@ -2,11 +2,8 @@ import { fetchSiteOverview } from '../data/data-client.js';
 import { DEMO_SITE_DIRECTORY, getSiteScene } from '../data/site-scenes.js';
 
 const SITE_STATUS = {
-  'SITE-EAST-01': { state: 'normal', stateText: '正常', alarms: 2, utilization: 86, tag: '总部 / 研发' },
-  'SITE-SOUTH-02': { state: 'warn', stateText: '预警', alarms: 8, utilization: 91, tag: '零部件 / 密集厂房' },
-  'SITE-WEST-03': { state: 'normal', stateText: '正常', alarms: 1, utilization: 78, tag: '组装 / 大单体' },
-  'SITE-THAI-04': { state: 'normal', stateText: '正常', alarms: 0, utilization: 73, tag: '海外 / 高层小园区' },
-  'SITE-DE-05': { state: 'offline', stateText: '离线', alarms: '--', utilization: 0, tag: '海外 / 扁平园区' },
+  'SITE-EAST-01': { state: 'normal', stateText: '正常', alarms: 2, utilization: 86, tag: '制造产业带 / 研发总部' },
+  'SITE-DE-01': { state: 'normal', stateText: '正常', alarms: 1, utilization: 82, tag: '海外 / 化工制药产业' },
 };
 
 export function getSiteRuntime(site) {
@@ -17,17 +14,8 @@ export function getSiteRuntime(site) {
 function renderSiteEnergyYear(site, scene, apiYearly = null) {
   const body = document.getElementById('site-energy-year');
   if (!body) return;
-  const code = site?.siteCode || site?.site_code || 'SITE';
-  const seed = code.split('').reduce((n, c) => n + c.charCodeAt(0), 0);
-  const buildingFactor = Math.max(1, scene?.buildings?.length || 1);
-  const deviceFactor = Math.max(1, scene?.deviceCount || 500);
-  const fallback = {
-    electricMWh: Math.round((deviceFactor * 11.8 + buildingFactor * 420 + seed) / 10),
-    gasKm3: Math.round((deviceFactor * 1.6 + buildingFactor * 90 + seed) / 10),
-    heatGJ: Math.round((deviceFactor * 2.2 + buildingFactor * 130 + seed) / 10),
-    coldGJ: Math.round((deviceFactor * 2.8 + buildingFactor * 160 + seed) / 10),
-  };
-  const data = apiYearly || fallback;
+  // 取值优先级：后端真实台账 → 站点配置的真实体量演示值 → 规模因子粗估
+  const data = apiYearly || scene?.energyYear || { electricMWh: 0, gasKm3: 0, heatGJ: 0, coldGJ: 0 };
   const electric = Number(data.electricMWh || 0);
   const gas = Number(data.gasKm3 || 0);
   const heat = Number(data.heatGJ || 0);

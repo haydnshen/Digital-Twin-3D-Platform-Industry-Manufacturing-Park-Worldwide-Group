@@ -90,9 +90,9 @@
       <canvas id="gfx"></canvas>
 
       <div class="site-hud" id="site-hud">
-        <strong id="site-hud-name">苏州总部园区</strong>
+        <strong id="site-hud-name">苏州工业园区</strong>
         <span id="site-hud-meta">SITE-EAST-01 · 华东 · L1 园区鸟瞰</span>
-        <span id="site-hud-counts">单体 10 · 设备 1200 · 正常</span>
+        <span id="site-hud-counts">单体 1500 · 设备 1200 · 正常</span>
       </div>
 
       <!-- 左下角搜索：园区地址 / 车间 / 产线 / 设备 → 定位并 45°俯视 -->
@@ -103,7 +103,8 @@
         </div>
         <div class="sb-results" id="search-results"></div>
       </div>
-      <div class="energy-dock" id="energy-dock" hidden></div>
+      <!-- 底部驾驶舱 dock：电力/能源/热网三舱（由 src/ui/cockpit-dock.js 渲染） -->
+      <div class="energy-dock" id="energy-dock"></div>
     </main>
 
     <!-- 数据与模型上传入口 (SPEC B4，可迭代) -->

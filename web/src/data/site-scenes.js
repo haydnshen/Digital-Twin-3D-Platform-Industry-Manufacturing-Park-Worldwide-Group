@@ -1,13 +1,24 @@
 const M_PER_DEG_LAT = 111320;
 
+// 公开展示站点目录：苏州工业园区 + 德国海外园区（其余城市站点已按需求移除）。
+// 两个站点均基于 OpenStreetMap 真实建筑轮廓 + 真实路网生成轻量白模鸟瞰。
 const SITE_SCENES = {
   'SITE-EAST-01': {
     sceneKey: 'SITE-EAST-01',
     title: '苏州工业园区',
-    description: '基于 OpenStreetMap 真实建筑轮廓生成的轻量化白模（数据 © OpenStreetMap 贡献者），园区产业带实景三维鸟瞰。',
+    description: '基于 OpenStreetMap 真实建筑轮廓与路网生成的轻量化白模（数据 © OpenStreetMap 贡献者），园区产业带实景三维鸟瞰。',
     realGeojson: 'fixtures/suzhou-industrial-park.geojson',
+    roadsGeojson: 'fixtures/suzhou-industrial-park-roads.geojson',
     deviceCount: 1200,
     origin: [120.585, 31.298],
+    // 年度累计能源演示值：按 1500 栋产业带建筑 + 1200 台设备的制造园区真实体量校准
+    energyYear: { electricMWh: 285000, gasKm3: 26000, heatGJ: 1450000, coldGJ: 520000, carbonTCO2e: 176000 },
+    // 底部驾驶舱实时演示基线（电力 MW / 蒸汽 t/h 等），按制造园区负荷水平校准
+    cockpitBaseline: {
+      powerMW: 46, powerReactive: 0.962, transformerLoad: 68,
+      steamTH: 118, steamPressure: 1.6, steamTemp: 260, waterT: 1850,
+      gasNm3h: 9600, energyInstantMW: 58,
+    },
     buildings: [
       ['HQ-01', '总部研发楼', 0, 0, 95, 58, 28],
       ['HQ-02', '综合办公楼', 120, 0, 82, 52, 24],
@@ -21,59 +32,22 @@ const SITE_SCENES = {
       ['HQ-10', '污水处理站', 330, 190, 48, 34, 8],
     ],
   },
-  'SITE-SOUTH-02': {
-    sceneKey: 'SITE-SOUTH-02',
-    title: '深圳零部件生产园区',
-    description: '零部件制造基地，厂房数量最多、排布密集，用于演示高产能制造场景。',
-    deviceCount: 2200,
-    origin: [114.0579, 22.5431],
-    buildings: Array.from({ length: 24 }, (_, i) => {
-      const col = i % 6;
-      const row = Math.floor(i / 6);
-      const w = 48 + (i % 3) * 10;
-      const d = 34 + (i % 4) * 8;
-      const h = 12 + (i % 5) * 3;
-      const name = i < 18 ? `零部件厂房${i + 1}` : `配套仓储${i - 17}`;
-      return [`SZ-${String(i + 1).padStart(2, '0')}`, name, col * 74, row * 62, w, d, h];
-    }),
-  },
-  'SITE-WEST-03': {
-    sceneKey: 'SITE-WEST-03',
-    title: '成都组装基地',
-    description: '组装基地，厂房数量少但单体尺寸大，用于演示总装与大件物流场景。',
-    deviceCount: 900,
-    origin: [104.0668, 30.5728],
-    buildings: [
-      ['CD-01', '总装一号大厅', 0, 0, 210, 108, 24],
-      ['CD-02', '总装二号大厅', 250, 0, 190, 102, 22],
-      ['CD-03', '整机测试大厅', 0, 150, 180, 92, 20],
-      ['CD-04', '大件仓库', 225, 150, 150, 86, 16],
-      ['CD-05', '办公培训中心', 410, 150, 72, 54, 18],
-      ['CD-06', '能源站', 410, 0, 58, 50, 12],
-    ],
-  },
-  'SITE-THAI-04': {
-    sceneKey: 'SITE-THAI-04',
-    title: '曼谷海外园区',
-    description: '功能类似苏州但规模更小，建筑更高，用于演示海外紧凑型园区。',
-    deviceCount: 760,
-    origin: [100.5018, 13.7563],
-    buildings: [
-      ['BK-01', '曼谷办公楼', 0, 0, 64, 46, 42],
-      ['BK-02', '曼谷研发楼', 86, 0, 58, 42, 38],
-      ['BK-03', '中试厂房', 166, 0, 78, 48, 34],
-      ['BK-04', '生产厂房', 0, 76, 106, 58, 36],
-      ['BK-05', '仓储楼', 132, 76, 72, 48, 30],
-      ['BK-06', '动力楼', 224, 76, 44, 36, 24],
-      ['BK-07', '访客中心', 0, 154, 48, 32, 22],
-    ],
-  },
-  'SITE-DE-05': {
-    sceneKey: 'SITE-DE-05',
+  'SITE-DE-01': {
+    sceneKey: 'SITE-DE-01',
     title: '德国海外园区',
-    description: '功能类似苏州但规模更小，建筑更扁平，用于演示欧洲基地形态。',
-    deviceCount: 650,
-    origin: [10.4515, 51.1657],
+    description: '基于 OpenStreetMap 真实建筑轮廓与路网生成的轻量化白模（数据 © OpenStreetMap 贡献者），德国法兰克福一带产业园区实景三维鸟瞰。',
+    realGeojson: 'fixtures/germany-overseas-park.geojson',
+    roadsGeojson: 'fixtures/germany-overseas-park-roads.geojson',
+    deviceCount: 1800,
+    origin: [8.535, 50.079],
+    // 年度累计能源演示值：按欧洲大型化工/制药产业园体量校准（年用电近 5 亿 kWh 量级）
+    energyYear: { electricMWh: 485000, gasKm3: 41000, heatGJ: 5200000, coldGJ: 850000, carbonTCO2e: 328000 },
+    // 底部驾驶舱实时演示基线：化工级园区高热负荷、高蒸汽消耗特征
+    cockpitBaseline: {
+      powerMW: 78, powerReactive: 0.958, transformerLoad: 74,
+      steamTH: 315, steamPressure: 3.6, steamTemp: 420, waterT: 4200,
+      gasNm3h: 26500, energyInstantMW: 96,
+    },
     buildings: [
       ['DE-01', '德国办公楼', 0, 0, 88, 44, 10],
       ['DE-02', '研发中心', 112, 0, 74, 42, 9],
@@ -98,48 +72,15 @@ export const DEMO_SITE_DIRECTORY = [
     keywords: ['苏州', '华东', '总部', '江苏', '真实地图', '工业园区'],
   },
   {
-    siteCode: 'SITE-SOUTH-02',
-    name: '深圳零部件生产园区',
-    region: '华南',
-    address: '广东省深圳市示范园区',
-    lat: 22.5431,
-    lon: 114.0579,
-    sceneKey: 'SITE-SOUTH-02',
-    overviewRef: 'demo/site-shenzhen-parts',
-    keywords: ['深圳', '华南', '广东', '零部件'],
-  },
-  {
-    siteCode: 'SITE-WEST-03',
-    name: '成都组装基地',
-    region: '西南',
-    address: '四川省成都市示范园区',
-    lat: 30.5728,
-    lon: 104.0668,
-    sceneKey: 'SITE-WEST-03',
-    overviewRef: 'demo/site-chengdu-assembly',
-    keywords: ['成都', '西南', '四川', '组装'],
-  },
-  {
-    siteCode: 'SITE-THAI-04',
-    name: '曼谷海外园区',
-    region: '东南亚',
-    address: '泰国曼谷示范园区',
-    lat: 13.7563,
-    lon: 100.5018,
-    sceneKey: 'SITE-THAI-04',
-    overviewRef: 'demo/site-bangkok-compact',
-    keywords: ['曼谷', '泰国', '海外', '东南亚'],
-  },
-  {
-    siteCode: 'SITE-DE-05',
+    siteCode: 'SITE-DE-01',
     name: '德国海外园区',
     region: '欧洲',
-    address: '德国示范园区',
-    lat: 51.1657,
-    lon: 10.4515,
-    sceneKey: 'SITE-DE-05',
-    overviewRef: 'demo/site-germany-flat',
-    keywords: ['德国', '欧洲', '海外', '扁平'],
+    address: '德意志联邦共和国 · 海外产业园区',
+    lat: 50.079,
+    lon: 8.535,
+    sceneKey: 'SITE-DE-01',
+    overviewRef: 'demo/site-germany-overseas',
+    keywords: ['德国', '欧洲', '海外', '化工', '园区'],
   },
 ];
 
@@ -167,10 +108,14 @@ export function buildSceneGeoJson(scene) {
 }
 
 // L1 白模数据源：配置了 realGeojson 的站点走"真实园区轻量资产优先、内置合成场景兜底"；
-// 其余站点直接用内置合成场景（离线可用，零网络依赖）。
+// 其余站点直接用内置合成场景（离线可用，零网络依赖）。roadsUrl 为同源路网图层。
 export function getCampusSource(scene) {
   if (scene.realGeojson) {
-    return { url: `${import.meta.env.BASE_URL}${scene.realGeojson}`, fallback: buildSceneGeoJson(scene) };
+    return {
+      url: `${import.meta.env.BASE_URL}${scene.realGeojson}`,
+      roadsUrl: scene.roadsGeojson ? `${import.meta.env.BASE_URL}${scene.roadsGeojson}` : null,
+      fallback: buildSceneGeoJson(scene),
+    };
   }
   return buildSceneGeoJson(scene);
 }

@@ -1,6 +1,17 @@
 /* ==========================================================================
  * 数字孪生 · 控制台设计系统  (参考 image-2：黑灰底 + 深灰卡片 + 浅灰/绿/红图表)
  * ========================================================================== */
+
+/* 全站字体：Inter 可变字体（拉丁/数字，自托管于 /fonts/）+ 中文回退系统字体。
+ * url 相对路径从构建产物 /assets/*.css 解析 → /fonts/，直连与网关前缀两种路径都成立。 */
+@font-face {
+  font-family: "InterVariable";
+  src: url("../fonts/InterVariable.woff2") format("woff2-variations");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
   --bg: #14161b;            /* 主背景 近黑灰 */
   --bg-2: #1a1d23;
@@ -19,8 +30,8 @@
   --side-w: 224px;
   --rail-w: 32px;
   --fs-xs: 9px; --fs-sm: 10px; --fs-md: 11px; --fs-lg: 13px; --fs-data: 16px;
-  --font-ui: "Sarasa Gothic SC", "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
-  --font-mono: "Sarasa Mono SC", "Cascadia Code", "Consolas", ui-monospace, monospace;
+  --font-ui: "InterVariable", "Inter", "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Code", "JetBrains Mono", ui-monospace, "SF Mono", "Consolas", monospace;
 }
 * { box-sizing: border-box; }
 html, body { width: 100%; height: 100%; height: calc(var(--vh, 1vh) * 100); margin: 0; overflow: hidden; }
@@ -55,10 +66,11 @@ canvas { display: block; }
 /* 侧栏：深灰、低调 */
 .side { position: relative; height: 100%; min-width: 0; overflow: hidden auto; background: var(--bg-2); border-right: 1px solid var(--line); scrollbar-width: thin; scrollbar-color: rgba(209,213,219,.38) rgba(255,255,255,.035); scrollbar-gutter: stable; }
 .side-right { border-right: none; border-left: 1px solid var(--line); }
-.side::-webkit-scrollbar, .energy-dock::-webkit-scrollbar { width: 6px; height: 6px; }
-.side::-webkit-scrollbar-track, .energy-dock::-webkit-scrollbar-track { background: rgba(255,255,255,.035); border-radius: 999px; }
-.side::-webkit-scrollbar-thumb, .energy-dock::-webkit-scrollbar-thumb { border-radius: 999px; background: rgba(209,213,219,.38); }
-.side::-webkit-scrollbar-thumb:hover, .energy-dock::-webkit-scrollbar-thumb:hover { background: rgba(209,213,219,.56); }
+/* 细滚动条：4px 幽灵轨道 + 半透明拇指，悬停渐显 */
+.side::-webkit-scrollbar, .energy-dock::-webkit-scrollbar { width: 4px; height: 4px; }
+.side::-webkit-scrollbar-track, .energy-dock::-webkit-scrollbar-track { background: transparent; border-radius: 999px; }
+.side::-webkit-scrollbar-thumb, .energy-dock::-webkit-scrollbar-thumb { border-radius: 999px; background: rgba(209,213,219,.22); }
+.side::-webkit-scrollbar-thumb:hover, .energy-dock::-webkit-scrollbar-thumb:hover { background: rgba(209,213,219,.45); }
 .side-body { display: grid; gap: 7px; padding: 8px 6px; }
 .side .card { min-width: 0; padding: 7px; }
 .side button, .side input, .side .primary-btn { max-width: 100%; }
@@ -223,8 +235,34 @@ canvas { display: block; }
 .energy-mix span::before { content: ""; grid-column: 2; height: 7px; width: var(--p); border-radius: 999px; background: rgba(74,222,128,.65); }
 .energy-mix b { grid-column: 1; grid-row: 1; color: var(--muted); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .energy-mix i { grid-column: 3; grid-row: 1; color: var(--text); font-style: normal; text-align: right; font-family: var(--font-mono); }
-.energy-dock { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 7; height: 230px; overflow-x: auto; overflow-y: hidden; padding: 8px 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: rgba(20,22,27,.86); backdrop-filter: blur(10px); box-shadow: 0 -12px 36px rgba(0,0,0,.35); scrollbar-width: thin; scrollbar-color: rgba(209,213,219,.38) rgba(255,255,255,.035); }
+.energy-dock { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 7; overflow-x: auto; overflow-y: hidden; border: none; border-radius: 12px; background: transparent; backdrop-filter: none; box-shadow: none; scrollbar-width: none; }
+.energy-dock::-webkit-scrollbar { display: none; }
 .energy-dock[hidden] { display: none; }
+
+/* ── 底部驾驶舱：电力 / 能源 / 热网 三舱面板 ───────────────────────────── */
+.cockpit-board { width: 100%; min-width: max-content; display: grid; grid-template-columns: repeat(3, minmax(300px, 1fr)); gap: 8px; }
+.cockpit-panel { display: grid; grid-template-rows: 20px auto 26px 16px; gap: 5px; padding: 8px 10px 7px; border: 1px solid var(--line); border-radius: 10px; background: rgba(18,20,26,.88); backdrop-filter: blur(10px); box-shadow: 0 -10px 30px rgba(0,0,0,.35); overflow: hidden; }
+.cockpit-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--line); }
+.cockpit-head b { color: var(--text); font-size: var(--fs-md); font-weight: 650; letter-spacing: .02em; }
+.cockpit-head span { color: var(--muted); font-family: var(--font-mono); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cockpit-panel.electrical .cockpit-head b { color: var(--cyan); }
+.cockpit-panel.energy .cockpit-head b { color: var(--green); }
+.cockpit-panel.thermal .cockpit-head b { color: var(--warn); }
+.cockpit-kpis { display: grid; grid-template-columns: 1.35fr 1fr; gap: 4px 10px; align-items: center; }
+.cockpit-kpis .kpi { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; min-width: 0; }
+.cockpit-kpis .kpi span { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
+.cockpit-kpis .kpi b { color: var(--text); font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: var(--fs-md); font-weight: 600; white-space: nowrap; }
+.cockpit-kpis .kpi b i { color: var(--muted); font-style: normal; font-size: 9px; font-weight: 400; margin-left: 2px; }
+.cockpit-kpis .kpi.big { grid-column: 1; grid-row: 1 / 3; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; padding-right: 10px; border-right: 1px solid var(--line); }
+.cockpit-kpis .kpi.big b { font-size: 21px; font-weight: 700; letter-spacing: -.01em; line-height: 1.05; }
+.cockpit-panel.electrical .kpi.big b { color: var(--cyan); }
+.cockpit-panel.energy .kpi.big b { color: var(--green); }
+.cockpit-panel.thermal .kpi.big b { color: var(--warn); }
+.cockpit-spark { display: block; width: 100%; height: 26px; }
+.cockpit-foot { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cockpit-foot i { flex: none; width: 6px; height: 6px; border-radius: 999px; background: var(--green); box-shadow: 0 0 6px rgba(74,222,128,.8); }
+.cockpit-foot i.ok { animation: cockpit-pulse 2.4s ease-in-out infinite; }
+@keyframes cockpit-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
 .topic-dock-board { width: max-content; height: 100%; display: flex; align-items: stretch; gap: 8px; }
 .energy-dock .energy-dashboard { width: max-content; height: 100%; display: grid; grid-template-columns: 112px 160px 560px 420px 240px 210px 132px; grid-template-rows: 22px 1fr; align-items: stretch; margin-top: 0; }
 .energy-dock .energy-head { grid-column: 1 / 3; grid-row: 1; width: max-content; min-width: 180px; }
@@ -420,7 +458,7 @@ canvas { display: block; }
 
 /* Platform shell: reference-grade module architecture, current visual language. */
 .platform-module-nav { display: grid; gap: 8px; max-height: 220px; overflow: auto; padding-right: 2px; scrollbar-width: thin; scrollbar-color: rgba(209,213,219,.38) rgba(255,255,255,.035); }
-.platform-module-nav::-webkit-scrollbar { width: 6px; height: 6px; }
+.platform-module-nav::-webkit-scrollbar { width: 4px; height: 4px; }
 .platform-module-nav::-webkit-scrollbar-thumb { border-radius: 999px; background: rgba(209,213,219,.38); }
 .platform-module-nav::-webkit-scrollbar-track { background: rgba(255,255,255,.035); border-radius: 999px; }
 .platform-menu-group { display: grid; gap: 4px; }
@@ -439,7 +477,7 @@ canvas { display: block; }
 .platform-page-head b { color: var(--text); font-size: var(--fs-lg); }
 .platform-page-head span { color: var(--muted); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .platform-page-grid { min-height: 0; display: grid; grid-template-columns: repeat(var(--platform-grid-cols), minmax(0, 1fr)); grid-auto-rows: var(--platform-row-h); gap: 8px; overflow: auto; scrollbar-width: thin; scrollbar-color: rgba(209,213,219,.38) rgba(255,255,255,.035); }
-.platform-page-grid::-webkit-scrollbar { width: 6px; height: 6px; }
+.platform-page-grid::-webkit-scrollbar { width: 4px; height: 4px; }
 .platform-page-grid::-webkit-scrollbar-thumb { border-radius: 999px; background: rgba(209,213,219,.38); }
 .platform-page-grid::-webkit-scrollbar-track { background: rgba(255,255,255,.035); border-radius: 999px; }
 .platform-card { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto 1fr auto; gap: 6px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: rgba(19,21,26,.88); overflow: hidden; transition: border-color .18s ease; }
@@ -536,9 +574,6 @@ canvas { display: block; }
 /* Measurement overlays */
 .measure-label-host { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 14; }
 .measure-label { position: absolute; transform: translate(-50%, -120%); padding: 3px 7px; border: 1px solid var(--cyan); border-radius: 6px; background: rgba(11,13,17,.88); color: var(--cyan); font-size: var(--fs-xs); font-family: var(--font-mono); white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.35); }
-
-/* FPS roam hint */
-.fps-hint { position: absolute; left: 50%; bottom: 20%; transform: translateX(-50%); z-index: 17; padding: 8px 14px; border: 1px solid var(--cyan); border-radius: 999px; background: rgba(11,13,17,.9); color: var(--cyan); font-size: var(--fs-xs); pointer-events: none; }
 
 /* Asset property card in status panel */
 .asset-property-card { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: rgba(0,0,0,.18); margin-bottom: 8px; }

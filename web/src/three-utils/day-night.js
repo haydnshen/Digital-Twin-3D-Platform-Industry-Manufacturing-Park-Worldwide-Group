@@ -1,116 +1,76 @@
 import * as THREE from 'three';
 
 /**
- * Generic day / night / rain / fog controller for industrial digital twin.
+ * 日间 / 夜间环境切换器（雨、雾已按需求移除）。
+ * 日间 = 建筑白模展示最佳实践：浅灰白天空 + 高照度布光 + 浅色地面（物理沙盘观感）；
+ * 夜间 = 近黑深空 + 低照度布光 + 深色地面（控制室大屏观感）。
+ * 雾距通过 getFogExtent() 按园区尺度实时取值，避免大园区被短距雾吞掉。
  */
-export function createDayNightController({ scene, renderer, camera }) {
-  let mode = 'day';
-  let rainSystem = null;
-  let rainGeo = null;
-  let rainMat = null;
+export function createDayNightController({ scene, renderer, camera, getFogExtent } = {}) {
+  let mode = 'night';
 
-  const dayBg = new THREE.Color(0x87ceeb);
-  const nightBg = new THREE.Color(0x0b0f17);
-  const rainBg = new THREE.Color(0x2a2f38);
-  const fogBg = new THREE.Color(0x6b7280);
+  const PRESETS = {
+    day: {
+      bg: 0xe8edf2,        // 浅灰白（纯白过曝，建筑白模标配的"摄影棚灰白"）
+      ground: 0xd7dde3,    // 浅混凝土色地面
+      hemi: 1.65,
+      key: 1.85,
+      fill: 0.28,
+      hemiGround: 0x8f9aa4,
+    },
+    night: {
+      bg: 0x05070d,        // 近黑
+      ground: 0x0d1014,    // 深色地面
+      hemi: 0.55,
+      key: 0.62,
+      fill: 0.22,
+      hemiGround: 0x0c1a20,
+    },
+  };
 
-  const lights = [];
-  scene.traverse((o) => {
-    if (o.isLight) lights.push(o);
-  });
-  const originalBg = scene.background ? scene.background.clone() : new THREE.Color(0x14161b);
+  // 场景对象引用（惰性查找：灯光在 createScene 创建，ground 同理）
+  let hemi = null, key = null, fill = null;
+  const discover = () => {
+    scene.traverse((o) => {
+      if (o.isHemisphereLight) hemi = o;
+      else if (o.isDirectionalLight && o.castShadow) key = o;
+      else if (o.isDirectionalLight) fill = o;
+    });
+  };
+
+  const originalBg = scene.background ? scene.background.clone() : null;
   const originalFog = scene.fog ? { color: scene.fog.color.clone(), near: scene.fog.near, far: scene.fog.far } : null;
 
-  function setIntensity(intensity) {
-    lights.forEach((l) => {
-      if (!l.userData._origIntensity) l.userData._origIntensity = l.intensity;
-      l.intensity = l.userData._origIntensity * intensity;
-    });
-  }
-
-  function removeRain() {
-    if (rainSystem) {
-      scene.remove(rainSystem);
-      rainSystem = null;
+  function fogRange() {
+    if (typeof getFogExtent === 'function') {
+      const r = getFogExtent();
+      if (r && Number.isFinite(r.near) && Number.isFinite(r.far)) return r;
     }
-    if (rainGeo) { rainGeo.dispose(); rainGeo = null; }
-    if (rainMat) { rainMat.dispose(); rainMat = null; }
-  }
-
-  function createRain() {
-    removeRain();
-    const count = 6000;
-    rainGeo = new THREE.BufferGeometry();
-    const positions = new Float32Array(count * 3);
-    const vels = new Float32Array(count);
-    for (let i = 0; i < count; i++) {
-      positions[i * 3] = (Math.random() - 0.5) * 800;
-      positions[i * 3 + 1] = Math.random() * 300;
-      positions[i * 3 + 2] = (Math.random() - 0.5) * 800;
-      vels[i] = 60 + Math.random() * 80;
-    }
-    rainGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    rainGeo.setAttribute('velocity', new THREE.BufferAttribute(vels, 1));
-    rainMat = new THREE.PointsMaterial({
-      color: 0xaecbe4,
-      size: 0.6,
-      transparent: true,
-      opacity: 0.65,
-      depthWrite: false,
-    });
-    rainSystem = new THREE.Points(rainGeo, rainMat);
-    rainSystem.name = 'weather-rain';
-    scene.add(rainSystem);
-  }
-
-  function updateRain(delta) {
-    if (!rainSystem) return;
-    const pos = rainGeo.attributes.position.array;
-    const vel = rainGeo.attributes.velocity.array;
-    const cam = camera.position;
-    for (let i = 0; i < vel.length; i++) {
-      pos[i * 3 + 1] -= vel[i] * delta;
-      if (pos[i * 3 + 1] < 0) {
-        pos[i * 3] = cam.x + (Math.random() - 0.5) * 500;
-        pos[i * 3 + 1] = 200 + Math.random() * 100;
-        pos[i * 3 + 2] = cam.z + (Math.random() - 0.5) * 500;
-      }
-    }
-    rainGeo.attributes.position.needsUpdate = true;
+    return { near: 800, far: 4000 };
   }
 
   function setMode(next) {
-    mode = next || 'day';
-    removeRain();
-    if (mode === 'day') {
-      scene.background = dayBg;
-      scene.fog = originalFog ? new THREE.Fog(originalFog.color, originalFog.near, originalFog.far) : null;
-      setIntensity(1);
-    } else if (mode === 'night') {
-      scene.background = nightBg;
-      scene.fog = new THREE.Fog(nightBg, 60, 900);
-      setIntensity(0.35);
-    } else if (mode === 'rain') {
-      scene.background = rainBg;
-      scene.fog = new THREE.Fog(rainBg, 40, 500);
-      setIntensity(0.55);
-      createRain();
-    } else if (mode === 'fog') {
-      scene.background = fogBg;
-      scene.fog = new THREE.Fog(fogBg, 20, 260);
-      setIntensity(0.75);
-    }
+    mode = next === 'day' ? 'day' : 'night';
+    const p = PRESETS[mode];
+    scene.background = new THREE.Color(p.bg);
+    const { near, far } = fogRange();
+    scene.fog = new THREE.Fog(p.bg, near, far);
+    discover();
+    if (hemi) { hemi.intensity = p.hemi; if (p.hemiGround) hemi.groundColor = new THREE.Color(p.hemiGround); }
+    if (key) key.intensity = p.key;
+    if (fill) fill.intensity = p.fill;
+    const ground = scene.getObjectByName('ground');
+    if (ground?.material) ground.material.color.setHex(p.ground);
   }
 
   return {
     setMode,
+    // 站点切换 / 视角复位后按新园区尺度重算雾程（保持当前模式配色）
+    refresh: () => setMode(mode),
     get mode() { return mode; },
-    update(delta) { updateRain(delta); },
     dispose() {
-      removeRain();
       scene.background = originalBg;
       scene.fog = originalFog ? new THREE.Fog(originalFog.color, originalFog.near, originalFog.far) : null;
-      lights.forEach((l) => { if (l.userData._origIntensity != null) l.intensity = l.userData._origIntensity; });
     },
   };
 }

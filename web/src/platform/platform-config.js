@@ -1,23 +1,17 @@
 // roles: 哪些角色可见该模块；null 表示所有角色可见
 // icon: 导航图标（emoji），帮助快速辨识模块
+// 公开展示版：只保留三维模块（总览/设备/报警/能耗等子模块的数据不完整，按需求从导航移除，
+// 驾驶舱信息由底部三舱 dock 常驻呈现）
 export const PLATFORM_MENU = [
-  { id: 'cockpit', code: 'M01', name: '总览', icon: '📊', group: '综合驾驶舱', status: 'live', roles: null },
-  { id: 'twin-3d', code: 'M02', name: '三维', icon: '🧭', group: '综合驾驶舱', status: 'native', roles: null },
-  { id: 'equipment', code: 'M04', name: '设备', icon: '⚙️', group: '生产运营', status: 'live', roles: null },
-  { id: 'workorder', code: 'M07', name: '工单', icon: '📋', group: '生产运营', status: 'live', roles: ['ADMIN', 'OPERATOR', 'SUPER_ADMIN'] },
-  { id: 'network', code: 'M12', name: '管网', icon: '🔗', group: '生产运营', status: 'live', roles: ['ADMIN', 'OPERATOR', 'SUPER_ADMIN'] },
-  { id: 'alarms', code: 'M05', name: '报警', icon: '🔔', group: '运行安全', status: 'live', roles: null },
-  { id: 'video', code: 'M11', name: '视频', icon: '📹', group: '运行安全', status: 'live', roles: ['ADMIN', 'OPERATOR', 'SUPER_ADMIN'] },
-  { id: 'energy', code: 'M08', name: '能耗', icon: '⚡', group: '经营分析', status: 'live', roles: null },
-  { id: 'admin', code: 'M15', name: '设置', icon: '🔐', group: '平台治理', status: 'live', roles: ['ADMIN', 'SUPER_ADMIN'] },
+  { id: 'twin-3d', code: 'M02', name: '三维园区', icon: '🧭', group: '综合驾驶舱', status: 'native', roles: null },
 ];
 
-// 按角色的默认首页
+// 按角色的默认首页：登录后直达三维鸟瞰页
 export const ROLE_DEFAULT_PAGE = {
-  SUPER_ADMIN: 'cockpit',
-  ADMIN: 'cockpit',
-  OPERATOR: 'alarms',
-  VIEWER: 'cockpit',
+  SUPER_ADMIN: 'twin-3d',
+  ADMIN: 'twin-3d',
+  OPERATOR: 'twin-3d',
+  VIEWER: 'twin-3d',
 };
 
 // 按角色的信息密度（影响卡片默认是否折叠/简化）

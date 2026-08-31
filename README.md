@@ -98,11 +98,14 @@ docker compose -f docker-compose.prod.yml up -d --build
 
 ### 公开演示页（Vercel 轻量化白模）
 
-`web/` 前端可单独部署为**零后端公开展示页**（Vercel 等）：默认场景"苏州工业园区"基于 OpenStreetMap 真实建筑轮廓生成轻量化白模（1500+ 栋，约 358KB），接口层自动回落内置 Mock 数据（页面右上角出现"演示数据 · DEMO"角标），游客无需登录即可浏览。
+`web/` 前端可单独部署为**零后端公开展示页**（Vercel 等）：站点目录内置两个园区，均基于 OpenStreetMap **真实建筑轮廓 + 真实路网**生成轻量化白模鸟瞰（各 1500+ 栋建筑、1100+ 条道路，四个 GeoJSON 共约 1.2MB），接口层自动回落内置 Mock 数据（页面右上角出现"演示数据 · DEMO"角标），游客无需登录即可浏览：
 
-- 公开页仅含 Level 1 园区鸟瞰；下钻/资产上传/真实遥测等完整能力属于**本地/现场部署**形态
-- 白模数据再生成：`cd web && node scripts/fetch-park-footprints.mjs`（Overpass API，可改 `BBOX` 换任意园区）
-- 数据来源与署名：建筑轮廓 © OpenStreetMap 贡献者（ODbL）；高度缺失建筑按占地面积分级估算
+- **SITE-EAST-01 苏州工业园区**（华东 · 制造产业带）：~46MW 负荷、118t/h 蒸汽体量的实时模拟驾驶舱
+- **SITE-DE-01 德国海外园区**（欧洲 · 法兰克福一带化工制药产业园）：~78MW 负荷、315t/h 蒸汽（3.6MPa/420°C）的化工级体量
+
+- 公开页仅含 Level 1 园区鸟瞰 + 底部"电力/能源/热网"三舱驾驶舱；下钻/资产上传/真实遥测等完整能力属于**本地/现场部署**形态
+- 白模与路网数据再生成：`cd web && node scripts/fetch-park-footprints.mjs [suzhou|germany|all]`（Overpass API，可改 `BBOX` 换任意园区）
+- 数据来源与署名：建筑轮廓与路网 © OpenStreetMap 贡献者（ODbL）；高度缺失建筑按占地面积分级估算
 - 安全响应头（CSP 等）见 `vercel.json`
 
 ### 镜像发布 / 在线演示
