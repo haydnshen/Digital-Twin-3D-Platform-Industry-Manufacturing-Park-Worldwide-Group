@@ -41,6 +41,16 @@ import { initPlatformShell } from './platform/platform-shell.js';
 (function initAuthGate() {
   const gate = document.getElementById('auth-gate');
   if (!gate) return;
+  // 提前隐藏门禁，避免已登录用户刷新时闪烁（原内联脚本逻辑，生产 CSP 禁止内联）
+  if (localStorage.getItem('dt_auth_token')) gate.hidden = true;
+  // 游客演示模式：公开展示页无后端，一键以只读演示身份进入（接口失败自动回落 Mock 数据）
+  document.getElementById('auth-demo-entry')?.addEventListener('click', () => {
+    try {
+      localStorage.setItem('dt_auth_token', 'demo-guest');
+      localStorage.setItem('dt_auth_user', JSON.stringify({ username: 'guest', displayName: '演示访客', role: 'DEMO' }));
+    } catch { /* ignore */ }
+    location.reload();
+  });
   const status = document.getElementById('auth-status');
   const tabs = gate.querySelectorAll('[data-auth-mode]');
   const switchTab = (mode) => {

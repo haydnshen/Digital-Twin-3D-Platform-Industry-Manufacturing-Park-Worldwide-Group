@@ -984,6 +984,8 @@ export function createDataClient({ onTelemetry, onStatus, assetCodes = [] } = {}
   // 与后端 API 同源；vite dev(5174) 下回退到后端 3000
   const port = location.port === '5174' ? '3000' : (location.port || '3000');
   const url = `${proto}://${host}:${port}/ws/telemetry`;
+  // 公开演示模式（游客 token）：无后端可连，跳过 WS 避免无限重连与 CSP 违规噪音
+  const demoMode = (() => { try { return localStorage.getItem('dt_auth_token') === 'demo-guest'; } catch { return false; } })();
   let ws;
   let timer;
   let currentAssetCodes = new Set(assetCodes.filter(Boolean));
@@ -1027,7 +1029,7 @@ export function createDataClient({ onTelemetry, onStatus, assetCodes = [] } = {}
     timer = setTimeout(connect, 4000);
   }
 
-  connect();
+  if (!demoMode) connect();
   return {
     close: () => { clearTimeout(timer); ws && ws.close(); },
     subscribe(assetCodesToAdd) {

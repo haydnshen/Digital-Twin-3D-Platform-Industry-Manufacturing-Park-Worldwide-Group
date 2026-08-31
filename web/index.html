@@ -33,22 +33,7 @@
       <button id="auth-demo-entry" type="button" style="min-height:38px;border:1px solid var(--line-2);border-radius:10px;background:transparent;color:var(--accent,#63e3eb);font-weight:600;font-size:13px;cursor:pointer;">游客演示模式（无需登录）</button>
     </div>
   </div>
-  <script>
-    // 提前隐藏门禁，避免已登录用户刷新时闪烁
-    (function () { var g = document.getElementById('auth-gate'); if (g && localStorage.getItem('dt_auth_token')) g.hidden = true; })();
-    // 游客演示模式：公开展示页无后端，一键以只读演示身份进入（接口失败自动回落 Mock 数据）
-    (function () {
-      var b = document.getElementById('auth-demo-entry');
-      if (!b) return;
-      b.addEventListener('click', function () {
-        try {
-          localStorage.setItem('dt_auth_token', 'demo-guest');
-          localStorage.setItem('dt_auth_user', JSON.stringify({ username: 'guest', displayName: '演示访客', role: 'DEMO' }));
-        } catch (e) { /* ignore */ }
-        location.reload();
-      });
-    })();
-  </script>
+  <!-- 门禁显隐与游客演示入口的绑定逻辑在 src/main.js initAuthGate 内（生产 CSP 禁止内联脚本） -->
   <!-- 移动端汉堡菜单（桌面隐藏，<768px 显示，点击展开/收起左侧抽屉） -->
   <button class="mobile-menu-toggle" id="mobile-menu-toggle" type="button" aria-label="展开/收起菜单">☰</button>
   <!-- 三区控制室布局：窄左栏 + 宽中屏画布 + 窄右栏 + 画布外底部面板 -->
