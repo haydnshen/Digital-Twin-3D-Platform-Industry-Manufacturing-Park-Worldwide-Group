@@ -240,29 +240,34 @@ canvas { display: block; }
 .energy-dock[hidden] { display: none; }
 
 /* ── 底部驾驶舱：电力 / 能源 / 热网 三舱面板 ───────────────────────────── */
-.cockpit-board { width: 100%; min-width: max-content; display: grid; grid-template-columns: repeat(3, minmax(300px, 1fr)); gap: 8px; }
-.cockpit-panel { display: grid; grid-template-rows: 20px auto 26px 16px; gap: 5px; padding: 8px 10px 7px; border: 1px solid var(--line); border-radius: 10px; background: rgba(18,20,26,.88); backdrop-filter: blur(10px); box-shadow: 0 -10px 30px rgba(0,0,0,.35); overflow: hidden; }
-.cockpit-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--line); }
-.cockpit-head b { color: var(--text); font-size: var(--fs-md); font-weight: 650; letter-spacing: .02em; }
-.cockpit-head span { color: var(--muted); font-family: var(--font-mono); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cockpit-panel.electrical .cockpit-head b { color: var(--cyan); }
-.cockpit-panel.energy .cockpit-head b { color: var(--green); }
-.cockpit-panel.thermal .cockpit-head b { color: var(--warn); }
-.cockpit-kpis { display: grid; grid-template-columns: 1.35fr 1fr; gap: 4px 10px; align-items: center; }
-.cockpit-kpis .kpi { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; min-width: 0; }
-.cockpit-kpis .kpi span { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
-.cockpit-kpis .kpi b { color: var(--text); font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: var(--fs-md); font-weight: 600; white-space: nowrap; }
-.cockpit-kpis .kpi b i { color: var(--muted); font-style: normal; font-size: 9px; font-weight: 400; margin-left: 2px; }
-.cockpit-kpis .kpi.big { grid-column: 1; grid-row: 1 / 3; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; padding-right: 10px; border-right: 1px solid var(--line); }
-.cockpit-kpis .kpi.big b { font-size: 21px; font-weight: 700; letter-spacing: -.01em; line-height: 1.05; }
-.cockpit-panel.electrical .kpi.big b { color: var(--cyan); }
-.cockpit-panel.energy .kpi.big b { color: var(--green); }
-.cockpit-panel.thermal .kpi.big b { color: var(--warn); }
-.cockpit-spark { display: block; width: 100%; height: 26px; }
-.cockpit-foot { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cockpit-foot i { flex: none; width: 6px; height: 6px; border-radius: 999px; background: var(--green); box-shadow: 0 0 6px rgba(74,222,128,.8); }
-.cockpit-foot i.ok { animation: cockpit-pulse 2.4s ease-in-out infinite; }
-@keyframes cockpit-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+.cockpit-board { width: 100%; min-width: max-content; display: grid; grid-template-columns: repeat(3, minmax(324px, 1fr)); gap: 10px; padding: 2px; }
+.cockpit-panel { display: grid; grid-template-rows: 18px 1fr 30px 15px; gap: 7px; padding: 10px 14px 9px; border: 1px solid rgba(255,255,255,.085); border-radius: 12px; background: linear-gradient(180deg, rgba(24,27,34,.92), rgba(16,18,23,.94)); backdrop-filter: blur(14px); box-shadow: 0 12px 34px rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.045); overflow: hidden; }
+.cockpit-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.cockpit-head b { display: flex; align-items: center; gap: 7px; color: var(--text); font-size: 12px; font-weight: 650; letter-spacing: .05em; }
+.cockpit-head b::before { content: ""; width: 3px; height: 11px; border-radius: 2px; background: var(--accent, var(--text)); }
+.cockpit-panel.electrical { --accent: var(--cyan); }
+.cockpit-panel.energy { --accent: var(--green); }
+.cockpit-panel.thermal { --accent: var(--warn); }
+.cockpit-head span { color: var(--muted); font-family: var(--font-mono); font-size: 10px; letter-spacing: .04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 主值左 + 副值右：主值负责冲击力，副值负责信息密度，两者之间细分隔线 */
+.cockpit-body { display: grid; grid-template-columns: minmax(118px, auto) 1fr; gap: 14px; align-items: center; min-height: 0; }
+.cockpit-hero { display: grid; gap: 1px; align-content: center; }
+.cockpit-hero span { color: var(--muted); font-size: 10px; letter-spacing: .03em; white-space: nowrap; }
+.cockpit-hero b { color: var(--accent); font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 26px; font-weight: 700; letter-spacing: -.02em; line-height: 1.04; white-space: nowrap; }
+.cockpit-hero b i { color: var(--muted); font-style: normal; font-size: 11px; font-weight: 500; margin-left: 3px; letter-spacing: 0; }
+.cockpit-side { display: grid; gap: 4px; align-content: center; min-width: 0; padding-left: 14px; border-left: 1px solid rgba(255,255,255,.07); }
+.cockpit-side .kpi { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; }
+.cockpit-side .kpi span { color: var(--muted); font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cockpit-side .kpi b { color: var(--text); font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.cockpit-side .kpi b i { color: var(--muted); font-style: normal; font-size: 9px; font-weight: 400; margin-left: 2px; }
+
+.cockpit-spark { display: block; width: 100%; height: 30px; opacity: .95; }
+.cockpit-foot { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 10px; white-space: nowrap; }
+.cockpit-foot span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cockpit-foot em { margin-left: auto; flex: none; padding: 1px 6px; border: 1px solid rgba(255,255,255,.12); border-radius: 999px; color: var(--muted); font-family: var(--font-mono); font-size: 9px; font-style: normal; letter-spacing: .06em; }
+.cockpit-foot i { flex: none; width: 6px; height: 6px; border-radius: 999px; background: var(--green); box-shadow: 0 0 7px rgba(74,222,128,.9); animation: cockpit-pulse 2.4s ease-in-out infinite; }
+@keyframes cockpit-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }
 .topic-dock-board { width: max-content; height: 100%; display: flex; align-items: stretch; gap: 8px; }
 .energy-dock .energy-dashboard { width: max-content; height: 100%; display: grid; grid-template-columns: 112px 160px 560px 420px 240px 210px 132px; grid-template-rows: 22px 1fr; align-items: stretch; margin-top: 0; }
 .energy-dock .energy-head { grid-column: 1 / 3; grid-row: 1; width: max-content; min-width: 180px; }
@@ -600,7 +605,7 @@ canvas { display: block; }
 /* 数据大屏模式 */
 #app.big-screen-mode { grid-template-columns: 0 1fr 0; }
 .big-screen-mode .side { display: none; }
-.big-screen-toolbar { position: fixed; bottom: 8px; right: 8px; z-index: 100; display: flex; gap: 6px; }
+.big-screen-toolbar { position: fixed; top: 76px; right: 8px; z-index: 100; display: flex; gap: 6px; } /* 挂在右上 3D 工具栏下方，避开底部驾驶舱 dock */
 .big-screen-toolbar button { padding: 6px 10px; border: 1px solid var(--line-2); border-radius: 8px; background: rgba(20,22,27,.9); color: var(--text); cursor: pointer; }
 .big-screen-progress { position: absolute; bottom: 0; left: 0; height: 3px; background: var(--cyan); transition: width 1s linear; z-index: 30; }
 .big-screen-mode .platform-workspace { inset: 0; border: none; border-radius: 0; background: #0b0c0f; }
@@ -697,7 +702,7 @@ dialog::backdrop { background: rgba(0,0,0,.75); }
   .platform-page-grid { display: flex !important; flex-direction: column !important; gap: 8px; } /* 连续纵向卡片流，杜绝叠加/折叠 */
   .platform-card { padding: 6px; width: 100%; flex: 0 0 auto; grid-column: auto !important; grid-row: auto !important; }
   .platform-card h4 { font-size: 12px; }
-  .big-screen-toolbar { bottom: 8px; right: 8px; }
+  .big-screen-toolbar { top: 64px; right: 4px; bottom: auto; }
   /* 弹窗/站房卡片手机端自适应：限高可滚 + 站房单列堆叠 + 关闭按钮显眼易点 */
   .modal-card { max-height: 90dvh !important; overflow: auto; width: calc(100vw - 24px) !important; max-width: 100% !important; }
   .station-grid { grid-template-columns: 1fr !important; }

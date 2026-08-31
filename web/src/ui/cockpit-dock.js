@@ -94,14 +94,22 @@ export function createCockpitDock({ dockEl, getSite }) {
   const fmt = (n, digits = 1) => Number(n).toLocaleString('zh-CN', { minimumFractionDigits: digits, maximumFractionDigits: digits });
   const fmtInt = (n) => Math.round(n).toLocaleString('zh-CN');
 
-  function sparkSvg(values, color) {
-    if (!values.length) return '';
+  function sparkSvg(values, color, uid) {
+    if (values.length < 2) return '';
     const min = Math.min(...values), max = Math.max(...values);
     const span = (max - min) || 1;
-    const pts = values.map((v, i) => `${((i / Math.max(1, values.length - 1)) * 100).toFixed(2)},${(30 - ((v - min) / span) * 24 - 3).toFixed(2)}`).join(' ');
-    return `<svg class="cockpit-spark" viewBox="0 0 100 30" preserveAspectRatio="none" style="color:${color}">
-      <polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="1.6" vector-effect="non-scaling-stroke"/>
-      <polyline points="${pts} 100,30 0,30" fill="currentColor" opacity=".10" stroke="none"/>
+    const px = (i) => (i / (values.length - 1)) * 100;
+    const py = (v) => (29 - ((v - min) / span) * 22 - 4).toFixed(2);
+    const pts = values.map((v, i) => `${px(i).toFixed(2)},${py(v)}`).join(' ');
+    const last = values[values.length - 1];
+    return `<svg class="cockpit-spark" viewBox="0 0 100 32" preserveAspectRatio="none" style="color:${color}" aria-hidden="true">
+      <defs><linearGradient id="spark-${uid}" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="currentColor" stop-opacity=".22"/>
+        <stop offset="1" stop-color="currentColor" stop-opacity="0"/>
+      </linearGradient></defs>
+      <polyline points="${pts} 100,32 0,32" fill="url(#spark-${uid})" stroke="none"/>
+      <polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
+      <circle cx="${px(values.length - 1).toFixed(2)}" cy="${py(last)}" r="2" fill="currentColor" vector-effect="non-scaling-stroke"/>
     </svg>`;
   }
 
@@ -117,17 +125,20 @@ export function createCockpitDock({ dockEl, getSite }) {
 
   function panelPower() {
     const k = state.kpis;
+    const todayMWh = k.powerMW * ((new Date() - new Date(new Date().setHours(0, 0, 0, 0))) / 3600000);
     return `
       <div class="cockpit-panel electrical">
-        <div class="cockpit-head"><b>电力系统</b><span>110kV 总降 · 实时模拟</span></div>
-        <div class="cockpit-kpis">
-          <div class="kpi big"><span>总有功负荷</span><b>${fmt(k.powerMW)}<i>MW</i></b></div>
-          <div class="kpi"><span>功率因数</span><b>${k.powerFactor.toFixed(3)}</b></div>
-          <div class="kpi"><span>变压器负载率</span><b>${fmt(k.transformerLoad, 0)}<i>%</i></b></div>
-          <div class="kpi"><span>今日累计电量</span><b>${fmtInt(k.powerMW * ((new Date() - new Date(new Date().setHours(0, 0, 0, 0))) / 3600000))}<i>MWh</i></b></div>
+        <div class="cockpit-head"><b>电力系统</b><span>110kV 总降</span></div>
+        <div class="cockpit-body">
+          <div class="cockpit-hero"><span>总有功负荷</span><b>${fmt(k.powerMW)}<i>MW</i></b></div>
+          <div class="cockpit-side">
+            <div class="kpi"><span>功率因数</span><b>${k.powerFactor.toFixed(3)}</b></div>
+            <div class="kpi"><span>变压器负载率</span><b>${fmt(k.transformerLoad, 0)}<i>%</i></b></div>
+            <div class="kpi"><span>今日累计电量</span><b>${fmtInt(todayMWh)}<i>MWh</i></b></div>
+          </div>
         </div>
-        ${sparkSvg(state.history.power, '#67e8f9')}
-        <div class="cockpit-foot"><i class="ok"></i>带电运行正常 · 电能质量合格率 99.98%</div>
+        ${sparkSvg(state.history.power, '#67e8f9', 'pw')}
+        <div class="cockpit-foot"><i class="ok"></i><span>带电运行正常 · 电能质量合格率 99.98%</span><em>实时模拟</em></div>
       </div>`;
   }
 
@@ -137,15 +148,17 @@ export function createCockpitDock({ dockEl, getSite }) {
     const carbon = (yearMWh * 0.57) / 10000; // 万 tCO2e（按 site scenes 折算口径）
     return `
       <div class="cockpit-panel energy">
-        <div class="cockpit-head"><b>综合能源</b><span>电 / 气 / 冷热 · 实时模拟</span></div>
-        <div class="cockpit-kpis">
-          <div class="kpi big"><span>综合能源功率</span><b>${fmt(k.energyInstantMW)}<i>MW</i></b></div>
-          <div class="kpi"><span>天然气流量</span><b>${fmtInt(k.gasNm3h)}<i>Nm³/h</i></b></div>
-          <div class="kpi"><span>年累计电力</span><b>${fmtInt(yearMWh)}<i>MWh</i></b></div>
-          <div class="kpi"><span>折算碳排</span><b>${fmt(carbon)}<i>万tCO₂e</i></b></div>
+        <div class="cockpit-head"><b>综合能源</b><span>电 / 气 / 冷热</span></div>
+        <div class="cockpit-body">
+          <div class="cockpit-hero"><span>综合能源功率</span><b>${fmt(k.energyInstantMW)}<i>MW</i></b></div>
+          <div class="cockpit-side">
+            <div class="kpi"><span>天然气流量</span><b>${fmtInt(k.gasNm3h)}<i>Nm³/h</i></b></div>
+            <div class="kpi"><span>年累计电力</span><b>${fmtInt(yearMWh)}<i>MWh</i></b></div>
+            <div class="kpi"><span>折算碳排</span><b>${fmt(carbon)}<i>万tCO₂e</i></b></div>
+          </div>
         </div>
-        ${sparkSvg(state.history.energy, '#4ade80')}
-        <div class="cockpit-foot"><i class="ok"></i>综合能源利用效率 82.6% · 较基准年 +3.4pt</div>
+        ${sparkSvg(state.history.energy, '#4ade80', 'en')}
+        <div class="cockpit-foot"><i class="ok"></i><span>综合能源利用效率 82.6% · 较基准年 +3.4pt</span><em>实时模拟</em></div>
       </div>`;
   }
 
@@ -153,15 +166,17 @@ export function createCockpitDock({ dockEl, getSite }) {
     const k = state.kpis;
     return `
       <div class="cockpit-panel thermal">
-        <div class="cockpit-head"><b>热网系统</b><span>蒸汽 / 凝结水 · 实时模拟</span></div>
-        <div class="cockpit-kpis">
-          <div class="kpi big"><span>蒸汽流量</span><b>${fmt(k.steamTH)}<i>t/h</i></b></div>
-          <div class="kpi"><span>供汽压力</span><b>${fmt(k.steamPressure, 2)}<i>MPa</i></b></div>
-          <div class="kpi"><span>供汽温度</span><b>${fmt(k.steamTemp, 0)}<i>°C</i></b></div>
-          <div class="kpi"><span>补水流量</span><b>${fmtInt(k.waterT)}<i>t/h</i></b></div>
+        <div class="cockpit-head"><b>热网系统</b><span>蒸汽 / 凝结水</span></div>
+        <div class="cockpit-body">
+          <div class="cockpit-hero"><span>蒸汽流量</span><b>${fmt(k.steamTH)}<i>t/h</i></b></div>
+          <div class="cockpit-side">
+            <div class="kpi"><span>供汽压力</span><b>${fmt(k.steamPressure, 2)}<i>MPa</i></b></div>
+            <div class="kpi"><span>供汽温度</span><b>${fmt(k.steamTemp, 0)}<i>°C</i></b></div>
+            <div class="kpi"><span>补水流量</span><b>${fmtInt(k.waterT)}<i>t/h</i></b></div>
+          </div>
         </div>
-        ${sparkSvg(state.history.steam, '#f59e0b')}
-        <div class="cockpit-foot"><i class="ok"></i>供热正常 · 凝结水回收率 91.2%</div>
+        ${sparkSvg(state.history.steam, '#f59e0b', 'th')}
+        <div class="cockpit-foot"><i class="ok"></i><span>供热正常 · 凝结水回收率 91.2%</span><em>实时模拟</em></div>
       </div>`;
   }
 
