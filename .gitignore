@@ -109,3 +109,5 @@ deployment/ssl/*.p12
 __pycache__/
 *.pyc
 *.pyo
+.vercel
+.env*

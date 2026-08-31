@@ -472,7 +472,9 @@ canvas { display: block; }
 /* 3D 工具栏 */
 .dt3d-tools { position: absolute; top: 8px; right: 8px; z-index: 15; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 8px; border: 1px solid var(--line); border-radius: 10px; background: rgba(20,22,27,.92); backdrop-filter: blur(8px); }
 .dt3d-tools select, .dt3d-tools button, .dt3d-tools input { font-size: var(--fs-xs); padding: 4px 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); color: var(--text); }
+.dt3d-tools a.dt3d-tool-link { font-size: var(--fs-xs); padding: 4px 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); color: var(--text); text-decoration: none; }
 .dt3d-tools button:hover { background: var(--panel); }
+.dt3d-tools a.dt3d-tool-link:hover { background: var(--panel); border-color: var(--gold); color: var(--gold); }
 .dt3d-tools button.active { border-color: var(--gold); color: var(--gold); }
 .dt3d-tools input[type="range"] { width: 80px; padding: 0; }
 .dt3d-tools .dt3d-dropdown { position: relative; }

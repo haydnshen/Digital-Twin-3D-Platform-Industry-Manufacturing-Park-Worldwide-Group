@@ -1042,6 +1042,7 @@ function init3DTools() {
   const bar = document.createElement('div');
   bar.className = 'dt3d-tools';
   bar.innerHTML = `
+    <a id="back-to-catalog" class="dt3d-tool-link" href="https://luckway.org/tech/" title="返回科技项目实践目录">返回目录</a>
     <select id="view-preset-select" title="视角预设"><option value="">视角预设</option></select>
     <button id="xray-toggle" type="button" title="X-Ray 透视">X-Ray</button>
     <button id="point-tags-toggle" type="button" title="实时测点标签">测点</button>
