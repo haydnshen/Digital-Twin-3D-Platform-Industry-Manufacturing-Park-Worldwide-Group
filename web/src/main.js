@@ -179,10 +179,12 @@ function tuneSceneForExtent(box) {
 }
 
 // ── Stage 3 · Level 4 海量设备 (BatchedMesh) 铺在园区地面 ────────────────────
+// 接入点总量可达 30 万级；三维可视化按上限抽稀渲染（LOD 口径），HUD/台账显示真实总量
+const LEVEL4_RENDER_CAP = 4000;
 const _size = level1.bbox.getSize(new THREE.Vector3());
 const _center = level1.bbox.getCenter(new THREE.Vector3());
 const level4 = buildLevel4Assets({
-  count: activeScene.deviceCount || 1200,
+  count: Math.min(activeScene.deviceCount || 1200, LEVEL4_RENDER_CAP),
   center: [_center.x, _center.z],
   extent: Math.max(_size.x, _size.z) * 0.62,
 });
@@ -267,11 +269,11 @@ function updateSiteHud(site, siteScene, buildingCount, deviceCount) {
   const countsEl = document.getElementById('site-hud-counts');
   if (nameEl) nameEl.textContent = site?.name || siteScene.title;
   if (metaEl) metaEl.textContent = `${code} · ${region} · L1 园区鸟瞰`;
-  if (countsEl) countsEl.textContent = `单体 ${buildingCount} · 设备 ${deviceCount} · ${runtime.stateText}`;
+  if (countsEl) countsEl.textContent = `单体 ${buildingCount} · 设备 ${Number(deviceCount || 0).toLocaleString()} · ${runtime.stateText}`;
 }
 
 // 资产树上传 → 自动生成白模建筑 + 设备方盒 (真实数据驱动场景)
-updateSiteHud(activeSite, activeScene, level1.buildingCount, level4.count);
+updateSiteHud(activeSite, activeScene, level1.buildingCount, activeScene.deviceCount || level4.count);
 
 function disposeObject(root) {
   root?.traverse?.((o) => {
@@ -294,7 +296,7 @@ async function loadSiteScene(site) {
   const size = built.bbox.getSize(new THREE.Vector3());
   const center = built.bbox.getCenter(new THREE.Vector3());
   const assets = buildLevel4Assets({
-    count: activeScene.deviceCount || 300,
+    count: Math.min(activeScene.deviceCount || 300, LEVEL4_RENDER_CAP),
     center: [center.x, center.z],
     extent: Math.max(size.x, size.z) * 0.62,
   });
@@ -305,11 +307,11 @@ async function loadSiteScene(site) {
   currentBbox = built.bbox;
   fitCameraToBox(camera, controls, built.bbox);
   tuneSceneForExtent(built.bbox);
-  selectedCard && (selectedCard.innerHTML = `<strong>${activeScene.title}</strong><br><span>${activeScene.description}</span><br><span>基地: ${activeSite.siteCode || activeSite.site_code || '--'} · 单体: ${built.buildingCount} · 设备: ${assets.count}</span>`);
+  selectedCard && (selectedCard.innerHTML = `<strong>${activeScene.title}</strong><br><span>${activeScene.description}</span><br><span>基地: ${activeSite.siteCode || activeSite.site_code || '--'} · 单体: ${built.buildingCount} · 接入点: ${Number(activeScene.deviceCount || assets.count).toLocaleString()}</span>`);
   overview?.setActiveSite(activeSite);
   platformShell?.refresh();
   objectStatusPanel?.setSelection(null);
-  updateSiteHud(activeSite, activeScene, built.buildingCount, assets.count);
+  updateSiteHud(activeSite, activeScene, built.buildingCount, activeScene.deviceCount || assets.count);
   topicLayers?.rebuild();
   cockpitDock?.rebuild(); // 驾驶舱数值基线随站点切换（苏州制造体量 ↔ 德国化工体量）
   return { built, assets };
@@ -770,6 +772,26 @@ const cockpitDock = createCockpitDock({
   dockEl: document.getElementById('energy-dock'),
   getSite: () => activeSite,
 });
+
+// 方向罗盘：表盘随相机方位自动旋转（N 红针恒指世界北向 +Z，即真实北/纬度增加方向）
+const compassEl = document.createElement('div');
+compassEl.className = 'dt-compass';
+compassEl.title = '方位罗盘（随视角自动旋转）';
+compassEl.innerHTML = `
+  <div class="dt-compass-dial">
+    <svg viewBox="0 0 100 100" aria-hidden="true">
+      <g class="needle-s"><polygon points="50,50 43,74 57,74" fill="rgba(232,234,238,.4)"/></g>
+      <text x="50" y="88" class="cardinal s">S</text>
+      <text x="86" y="56" class="cardinal">E</text>
+      <text x="14" y="56" class="cardinal">W</text>
+      <polygon class="needle-n" points="50,50 42,26 50,32 58,26"/>
+      <text x="50" y="22" class="cardinal n">N</text>
+    </svg>
+  </div>
+  <i class="dt-compass-hub"></i>`;
+stageEl.appendChild(compassEl);
+const compassDialEl = compassEl.querySelector('.dt-compass-dial');
+const _northCam = new THREE.Vector3();
 
 const viewPresetManager = createViewPresetManager({ camera, controls });
 const clippingManager = createClippingManager(scene);
@@ -1428,6 +1450,9 @@ renderer.setAnimationLoop(() => {
   } else {
     controls.update();                       // 仅非补间时让 controls 接管
   }
+  // 罗盘：把世界北向 (+Z) 投到相机屏幕空间，表盘旋转角 = 北向偏离屏幕上方的角度
+  _northCam.set(0, 0, 1).transformDirection(camera.matrixWorldInverse);
+  compassDialEl.style.transform = `rotate(${Math.atan2(_northCam.x, _northCam.y)}rad)`;
   measurementTool.updateLabels();
   pointTagManager.update();
   renderer.render(scene, camera);

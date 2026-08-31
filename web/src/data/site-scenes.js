@@ -2,22 +2,23 @@ const M_PER_DEG_LAT = 111320;
 
 // 公开展示站点目录：苏州工业园区 + 德国海外园区（其余城市站点已按需求移除）。
 // 两个站点均基于 OpenStreetMap 真实建筑轮廓 + 真实路网生成轻量白模鸟瞰。
+// 驾驶舱基线统一用 M kW（兆千瓦）/ M kWh（兆千瓦时）口径：220kV 总降压、园区级大体量。
+// 年度累计能源不再单独配置 —— 由日值 × 截至当日天数推导（保证"今日 × 天数 = 年累计"逻辑自洽）。
 const SITE_SCENES = {
   'SITE-EAST-01': {
     sceneKey: 'SITE-EAST-01',
-    title: '苏州工业园区',
-    description: '基于 OpenStreetMap 真实建筑轮廓与路网生成的轻量化白模（数据 © OpenStreetMap 贡献者），园区产业带实景三维鸟瞰。',
+    title: '苏州某工业园区',
+    description: '苏州某工业园区真实建筑轮廓与路网生成的轻量化白模鸟瞰（数据 © OpenStreetMap 贡献者）。',
     realGeojson: 'fixtures/suzhou-industrial-park.geojson',
     roadsGeojson: 'fixtures/suzhou-industrial-park-roads.geojson',
-    deviceCount: 1200,
+    deviceCount: 300000, // 接入信号点总数（1500 单体 × 平均 200 点）
     origin: [120.585, 31.298],
-    // 年度累计能源演示值：按 1500 栋产业带建筑 + 1200 台设备的制造园区真实体量校准
-    energyYear: { electricMWh: 285000, gasKm3: 26000, heatGJ: 1450000, coldGJ: 520000, carbonTCO2e: 176000 },
-    // 底部驾驶舱实时演示基线（电力 MW / 蒸汽 t/h 等），按制造园区负荷水平校准
+    // 底部驾驶舱实时演示基线：220kV 总降 · 园区级负荷（M kW = 兆千瓦）
+    // 年累计推导：电力 = powerMkW×24h×天数；燃气/热量/冷量同理（见 overview/cockpit-dock）
     cockpitBaseline: {
-      powerMW: 46, powerReactive: 0.962, transformerLoad: 68,
+      powerMkW: 0.6, powerReactive: 0.962, transformerLoad: 68, gridVoltage: '220kV 总降',
       steamTH: 118, steamPressure: 1.6, steamTemp: 260, waterT: 1850,
-      gasNm3h: 9600, energyInstantMW: 58,
+      gasNm3h: 9600, energyInstantMkW: 0.75, dailyColdGJ: 2100,
     },
     buildings: [
       ['HQ-01', '总部研发楼', 0, 0, 95, 58, 28],
@@ -38,15 +39,13 @@ const SITE_SCENES = {
     description: '基于 OpenStreetMap 真实建筑轮廓与路网生成的轻量化白模（数据 © OpenStreetMap 贡献者），德国法兰克福一带产业园区实景三维鸟瞰。',
     realGeojson: 'fixtures/germany-overseas-park.geojson',
     roadsGeojson: 'fixtures/germany-overseas-park-roads.geojson',
-    deviceCount: 1800,
+    deviceCount: 300000, // 接入信号点总数（1500 单体 × 平均 200 点），与苏州口径一致
     origin: [8.535, 50.079],
-    // 年度累计能源演示值：按欧洲大型化工/制药产业园体量校准（年用电近 5 亿 kWh 量级）
-    energyYear: { electricMWh: 485000, gasKm3: 41000, heatGJ: 5200000, coldGJ: 850000, carbonTCO2e: 328000 },
-    // 底部驾驶舱实时演示基线：化工级园区高热负荷、高蒸汽消耗特征
+    // 德国化工/制药基地：高热负荷、高蒸汽消耗（3.6MPa/420°C 化工级蒸汽管网），同样 220kV 总降
     cockpitBaseline: {
-      powerMW: 78, powerReactive: 0.958, transformerLoad: 74,
+      powerMkW: 0.73, powerReactive: 0.958, transformerLoad: 74, gridVoltage: '220kV 总降',
       steamTH: 315, steamPressure: 3.6, steamTemp: 420, waterT: 4200,
-      gasNm3h: 26500, energyInstantMW: 96,
+      gasNm3h: 26500, energyInstantMkW: 0.91, dailyColdGJ: 3400,
     },
     buildings: [
       ['DE-01', '德国办公楼', 0, 0, 88, 44, 10],
@@ -62,9 +61,9 @@ const SITE_SCENES = {
 export const DEMO_SITE_DIRECTORY = [
   {
     siteCode: 'SITE-EAST-01',
-    name: '苏州工业园区',
+    name: '苏州某工业园区',
     region: '华东',
-    address: '江苏省苏州市苏州工业园区',
+    address: '江苏省 · 苏州工业园区',
     lat: 31.298,
     lon: 120.585,
     sceneKey: 'SITE-EAST-01',
@@ -83,6 +82,24 @@ export const DEMO_SITE_DIRECTORY = [
     keywords: ['德国', '欧洲', '海外', '化工', '园区'],
   },
 ];
+
+// ── 年度累计能源推导：日值 × 截至当日天数（年中口径，保证与今日数值逻辑自洽） ──
+// 蒸汽焓按 2.8 GJ/t 中低压混合口径；燃气以 万m³ 计（1万m³ = 10^4 Nm³）
+export function daysElapsedThisYear(date = new Date()) {
+  const start = new Date(date.getFullYear(), 0, 0);
+  return Math.floor((date - start) / 86400000);
+}
+
+export function deriveYearlyEnergy(baseline = {}, date = new Date()) {
+  const days = daysElapsedThisYear(date);
+  const b = baseline;
+  const electricMkWh = (b.powerMkW || 0) * 24 * days;                  // 兆千瓦时
+  const gasWanM3 = (b.gasNm3h || 0) * 24 * days / 10000;              // 万Nm³
+  const heatWanGJ = (b.steamTH || 0) * 24 * 2.8 * days / 10000;       // 万GJ
+  const coldWanGJ = (b.dailyColdGJ || 0) * days / 10000;              // 万GJ
+  const carbonWanT = electricMkWh * 0.057;                            // 万tCO₂e（0.57 t/MWh）
+  return { days, electricMkWh, gasWanM3, heatWanGJ, coldWanGJ, carbonWanT };
+}
 
 export function getSiteScene(site = {}) {
   const key = site.sceneKey || site.scene_key || site.siteCode || site.site_code || 'SITE-EAST-01';

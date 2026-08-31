@@ -1,5 +1,5 @@
 import { fetchSiteOverview } from '../data/data-client.js';
-import { DEMO_SITE_DIRECTORY, getSiteScene } from '../data/site-scenes.js';
+import { DEMO_SITE_DIRECTORY, getSiteScene, deriveYearlyEnergy } from '../data/site-scenes.js';
 
 const SITE_STATUS = {
   'SITE-EAST-01': { state: 'normal', stateText: '正常', alarms: 2, utilization: 86, tag: '制造产业带 / 研发总部' },
@@ -11,24 +11,19 @@ export function getSiteRuntime(site) {
   return SITE_STATUS[key] || { state: 'normal', stateText: '正常', alarms: 0, utilization: 75, tag: '基地' };
 }
 
-function renderSiteEnergyYear(site, scene, apiYearly = null) {
+// 年度累计能源 = 今日日值 × 截至当日天数（年中口径，与底部驾驶舱数值逻辑自洽）
+function renderSiteEnergyYear(site, scene) {
   const body = document.getElementById('site-energy-year');
   if (!body) return;
-  // 取值优先级：后端真实台账 → 站点配置的真实体量演示值 → 规模因子粗估
-  const data = apiYearly || scene?.energyYear || { electricMWh: 0, gasKm3: 0, heatGJ: 0, coldGJ: 0 };
-  const electric = Number(data.electricMWh || 0);
-  const gas = Number(data.gasKm3 || 0);
-  const heat = Number(data.heatGJ || 0);
-  const cold = Number(data.coldGJ || 0);
-  const carbon = data.carbonTCO2e ?? Math.round((electric * 0.57 + gas * 0.21) / 10);
-  const updated = data.updatedAt ? new Date(data.updatedAt).toLocaleDateString('zh-CN') : new Date().toLocaleDateString('zh-CN');
+  const y = deriveYearlyEnergy(scene?.cockpitBaseline || {});
+  const n = (v, d = 0) => Number(v).toLocaleString('zh-CN', { minimumFractionDigits: d, maximumFractionDigits: d });
   body.innerHTML = `
-    <div class="site-energy-row"><span>年累计电力</span><b>${electric.toLocaleString()}</b><i>MWh</i></div>
-    <div class="site-energy-row"><span>年累计燃气</span><b>${gas.toLocaleString()}</b><i>km3</i></div>
-    <div class="site-energy-row"><span>年累计热量</span><b>${heat.toLocaleString()}</b><i>GJ</i></div>
-    <div class="site-energy-row"><span>年累计冷量</span><b>${cold.toLocaleString()}</b><i>GJ</i></div>
-    <div class="site-energy-row total"><span>折算碳排</span><b>${carbon.toLocaleString()}</b><i>tCO2e</i></div>
-    <em>按基地日级数据刷新 · ${updated}</em>`;
+    <div class="site-energy-row"><span>年累计电力</span><b>${n(y.electricMkWh)}</b><i>M kWh</i></div>
+    <div class="site-energy-row"><span>年累计燃气</span><b>${n(y.gasWanM3)}</b><i>万Nm³</i></div>
+    <div class="site-energy-row"><span>年累计热量</span><b>${n(y.heatWanGJ)}</b><i>万GJ</i></div>
+    <div class="site-energy-row"><span>年累计冷量</span><b>${n(y.coldWanGJ)}</b><i>万GJ</i></div>
+    <div class="site-energy-row total"><span>折算碳排</span><b>${n(y.carbonWanT, 1)}</b><i>万tCO₂e</i></div>
+    <em>按今日数值 × ${y.days} 天（截至 8 月底）推算 · 实时模拟</em>`;
 }
 
 export function initOverview({ activeSite, onSelectSite } = {}) {
@@ -42,7 +37,7 @@ export function initOverview({ activeSite, onSelectSite } = {}) {
     const apiOverview = overviewCache.get(currentCode);
     const activeRt = apiOverview || getSiteRuntime(current);
     const activeScene = getSiteScene(current);
-    renderSiteEnergyYear(current, activeScene, apiOverview?.yearlyEnergy);
+    renderSiteEnergyYear(current, activeScene);
 
     if (body) {
       body.innerHTML = `
@@ -65,7 +60,7 @@ export function initOverview({ activeSite, onSelectSite } = {}) {
           <div class="site-metrics">
             <i>${activeRt.stateText}</i>
             <em>告警 ${activeRt.alarms}</em>
-            <em>${activeScene.buildings.length} 栋</em>
+            <em>${(activeScene.deviceCount || 0).toLocaleString()} 点</em>
           </div>
         </div>`;
 
