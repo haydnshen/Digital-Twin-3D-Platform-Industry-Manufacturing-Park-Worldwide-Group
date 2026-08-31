@@ -105,7 +105,8 @@ canvas { display: block; }
 .stage { position: relative; height: 100%; min-width: 0; overflow: hidden; background: #14161b; padding: 0 10px; }
 .stage canvas { width: 100%; height: 100%; background: #14161b; display: block; }
 
-.site-hud { position: absolute; top: 42px; left: 50%; transform: translateX(-50%); z-index: 6; min-width: 280px; max-width: min(520px, calc(100% - 40px)); display: grid; grid-template-columns: auto auto; column-gap: 12px; row-gap: 2px; align-items: center; padding: 8px 12px; border: 1px solid var(--line); border-radius: 4px; background: rgba(20,22,27,.78); backdrop-filter: blur(10px); box-shadow: 0 10px 28px rgba(0,0,0,.28); }
+/* 站点 HUD：紧跟左上搜索框右侧，顶边对齐（14px = 搜索框 top，296px = 14 + 搜索框宽 268 + 间距 14） */
+.site-hud { position: absolute; top: 14px; left: 296px; z-index: 6; min-width: 0; max-width: min(520px, calc(100% - 310px)); display: grid; grid-template-columns: auto auto; column-gap: 12px; row-gap: 2px; align-items: center; padding: 6px 12px; border: 1px solid var(--line); border-radius: 4px; background: rgba(20,22,27,.78); backdrop-filter: blur(10px); box-shadow: 0 10px 28px rgba(0,0,0,.28); }
 .site-hud strong { color: var(--text); font-size: var(--fs-md); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .site-hud span { color: var(--muted); font-family: var(--font-mono); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #site-hud-meta { text-align: right; }
@@ -615,9 +616,6 @@ canvas { display: block; }
 /* 数据大屏模式 */
 #app.big-screen-mode { grid-template-columns: 0 1fr 0; }
 .big-screen-mode .side { display: none; }
-.big-screen-toolbar { position: fixed; top: 76px; right: 8px; z-index: 100; display: flex; gap: 6px; } /* 挂在右上 3D 工具栏下方，避开底部驾驶舱 dock */
-.big-screen-toolbar button { padding: 6px 10px; border: 1px solid var(--line-2); border-radius: 3px; background: rgba(20,22,27,.9); color: var(--text); cursor: pointer; }
-.big-screen-progress { position: absolute; bottom: 0; left: 0; height: 3px; background: var(--cyan); transition: width 1s linear; z-index: 30; }
 .big-screen-mode .platform-workspace { inset: 0; border: none; border-radius: 0; background: #0b0c0f; }
 .big-screen-mode .platform-page-grid { gap: 12px; }
 .big-screen-mode .platform-card { background: rgba(13,15,18,.95); border-color: rgba(255,255,255,.08); }
@@ -704,7 +702,8 @@ dialog::backdrop { background: rgba(0,0,0,.75); }
   .side-toggle.toggle-left { left: 10px; right: auto; }
   .side-toggle.toggle-right { right: 10px; left: auto; }
   /* HUD/工具栏/平台浮层浮于面板之上 */
-  .site-hud { position: absolute; top: 8px; left: 5vw; width: 90vw; grid-template-columns: 1fr 1fr; z-index: 20; }
+  /* 窄屏：搜索框仍占顶部一行，HUD 排到其下方全宽，不再与之重叠 */
+  .site-hud { position: absolute; top: 56px; left: 14px; right: 14px; width: auto; max-width: none; grid-template-columns: 1fr 1fr; z-index: 20; }
   .dt3d-tools { right: 4px; top: 4px; max-width: calc(100% - 8px); z-index: 20; }
   .dt3d-tools button, .dt3d-tools select { padding: 3px 5px; font-size: 10px; }
   .platform-workspace { inset: 0; padding: 6px; z-index: 15; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
@@ -712,7 +711,6 @@ dialog::backdrop { background: rgba(0,0,0,.75); }
   .platform-page-grid { display: flex !important; flex-direction: column !important; gap: 8px; } /* 连续纵向卡片流，杜绝叠加/折叠 */
   .platform-card { padding: 6px; width: 100%; flex: 0 0 auto; grid-column: auto !important; grid-row: auto !important; }
   .platform-card h4 { font-size: 12px; }
-  .big-screen-toolbar { top: 64px; right: 4px; bottom: auto; }
   /* 弹窗/站房卡片手机端自适应：限高可滚 + 站房单列堆叠 + 关闭按钮显眼易点 */
   .modal-card { max-height: 90dvh !important; overflow: auto; width: calc(100vw - 24px) !important; max-width: 100% !important; }
   .station-grid { grid-template-columns: 1fr !important; }
