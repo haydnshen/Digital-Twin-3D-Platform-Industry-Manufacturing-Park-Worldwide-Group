@@ -1,0 +1,46 @@
+# 宿主机 Caddy 配置模板 —— Cloudflare 灰云直连 + 自动 Let's Encrypt HTTPS + HTTP/3 QUIC
+#
+# 使用步骤：
+#   1. 将本文件复制到宿主机 /etc/caddy/Caddyfile
+#   2. 将下方 twin.example.com 替换为你的实际演示子域名
+#   3. 校验配置：sudo caddy validate --config /etc/caddy/Caddyfile
+#   4. 重载生效：sudo systemctl reload caddy
+#
+# 提示：
+#   - Caddy 默认自动启用 TLS 1.2/1.3、HTTP/2 与 HTTP/3 (UDP 443)，无需手动管理证书
+#   - 确保 UFW 已放行 80/tcp（ACME 校验与 HTTP->HTTPS 跳转）、443/tcp 与 443/udp（HTTP/3）
+#   - Caddy 会自动处理 /ws/telemetry 的 WebSocket 升级并清洗 X-Forwarded-For
+
+twin.example.com {
+	# 启用 Zstd + Gzip 压缩，显著加速 JS / CSS / GeoJSON / JSON 首屏加载
+	encode zstd gzip
+
+	# 请求体大小上限，与后端 MODEL_UPLOAD_LIMIT (200MB) 对齐
+	request_body {
+		max_size 200MB
+	}
+
+	# 基础安全响应头（隐藏 Server 指纹）
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+		X-Frame-Options "SAMEORIGIN"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# Vite 哈希静态资源强缓存
+	@assets path /assets/*
+	header @assets Cache-Control "public, max-age=31536000, immutable"
+
+	# 3D 模型静态文件长缓存（替换同名模型时可更新文件名或带版本号参数刷新）
+	@models path /models/* /uploaded-models/*
+	header @models Cache-Control "public, max-age=604800"
+
+	# 仅限内网抓取的指标端点，在公网入口层直接返回 404
+	@internal path /metrics /metrics/*
+	respond @internal 404
+
+	# 仅反代到 Docker 绑定在回环地址的 backend 容器
+	reverse_proxy 127.0.0.1:3000
+}

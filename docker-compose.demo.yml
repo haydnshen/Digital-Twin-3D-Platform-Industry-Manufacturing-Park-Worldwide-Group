@@ -1,21 +1,36 @@
-# VPS 公网公开演示编排（Cloudflare 橙云 + 15年源站证书）
+# VPS 公网公开演示编排（宿主机 Caddy + Cloudflare 灰云 + 保 Tailscale 出口安全模式）
+#
+# 核心安全设计：
+#   1. Docker 零公网入站端口：backend 仅绑定 127.0.0.1:3000（绝不绕过 UFW）
+#   2. 不碰 DOCKER-USER / FORWARD，零干扰 Tailscale Exit Node 路由转发
+#   3. 全容器显式设置 cpus / mem_limit / 日志轮转，避免演示流量拖慢出口节点或打爆磁盘
 #
 # 快速启动：
-#   1. 将 Cloudflare Origin Certificate 放到：
-#        deployment/ssl/origin.pem
-#        deployment/ssl/origin.key  (chmod 600)
-#   2. bash scripts/init-demo-prod-env.sh --domain=twin.example.com
-#      （自动生成 deployment/.env.demo 强随机密钥并跑 prod-env-check.js）
+#   1. bash scripts/init-demo-prod-env.sh --domain=twin.example.com
+#   2. 将 deployment/Caddyfile.demo 复制到 /etc/caddy/Caddyfile 并替换为真实域名，然后重载 Caddy
 #   3. docker compose -f docker-compose.demo.yml --env-file deployment/.env.demo up -d --build
 #
-# 可选监控栈（按需启用，默认关闭以保持精简）：
+# 后续提速路线（HK/JP/SG 优化小鸡经 Tailscale 内网反代）：
+#   - 只需将 deployment/.env.demo 中的 BACKEND_BIND_HOST 改为 <TAILSCALE_IP>
+#   - 关闭宿主机公网 80/443，让优化入口机反代 http://<TAILSCALE_IP>:3000 即可
+#
+# 可选监控栈（按需启用，默认关闭以节省资源）：
 #   docker compose -f docker-compose.demo.yml --env-file deployment/.env.demo --profile monitoring up -d
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
 
 services:
   emqx:
     image: emqx/emqx:5.3.2
     container_name: iiot_emqx
-    # 演示站内部由 simulator 容器造数，默认不暴露 1883/18083 到公网
+    cpus: "0.50"
+    mem_limit: 512m
+    logging: *default-logging
+    # 演示站内部由 simulator 容器造数，不暴露任何端口到宿主机/公网
     environment:
       - EMQX_NAME=emqx
       - EMQX_HOST=127.0.0.1
@@ -46,6 +61,9 @@ services:
   postgres:
     image: postgres:17-alpine
     container_name: iiot_postgres
+    cpus: "1.00"
+    mem_limit: 1g
+    logging: *default-logging
     environment:
       - POSTGRES_DB=${POSTGRES_DB}
       - POSTGRES_USER=${POSTGRES_USER}
@@ -68,6 +86,12 @@ services:
       context: .
       dockerfile: backend/Dockerfile
     container_name: iiot_backend
+    cpus: "1.00"
+    mem_limit: 1g
+    logging: *default-logging
+    # 严格绑定回环地址（默认 127.0.0.1），交由宿主机 Caddy 提供公网 HTTPS/HTTP3
+    ports:
+      - "${BACKEND_BIND_HOST:-127.0.0.1}:${PORT:-3000}:3000"
     environment:
       - NODE_ENV=production
       - PORT=3000
@@ -94,6 +118,7 @@ services:
       - SEED_PASSWORD=${SEED_PASSWORD}
       # 显式开启“公网只读演示模式”：免登录仅限 GET 只读数据 + WS 实时广播，写操作仍锁死 JWT/RBAC
       - ALLOW_PUBLIC_DEMO_IN_PROD=1
+      - ALLOW_PUBLIC_REGISTER=${ALLOW_PUBLIC_REGISTER:-0}
       - PUBLIC_DEMO_GETS=1
       - DEMO_PUBLIC_SLOT_BINDING=0
       - WS_BROADCAST_ALL=1
@@ -101,8 +126,9 @@ services:
       - RATE_LIMIT_MAX=${RATE_LIMIT_MAX:-180}
       - AUTH_RATE_LIMIT_WINDOW_MS=${AUTH_RATE_LIMIT_WINDOW_MS:-900000}
       - AUTH_RATE_LIMIT_MAX=${AUTH_RATE_LIMIT_MAX:-10}
+      # 宿主机 Caddy / 灰云直连场景下 TRUST_CF_HEADER 必须为 0，防止客户端伪造 CF-Connecting-IP
       - TRUST_PROXY_HOPS=${TRUST_PROXY_HOPS:-1}
-      - TRUST_CF_HEADER=${TRUST_CF_HEADER:-1}
+      - TRUST_CF_HEADER=${TRUST_CF_HEADER:-0}
       - HELMET_CSP=${HELMET_CSP:-strict}
       - DB_INIT_SQL=/app/db/init.sql
       - WEB_DIST=/app/web-dist
@@ -120,7 +146,7 @@ services:
     volumes:
       - ./db:/app/db:ro
       - ./frontend/templates:/app/public/templates:ro
-      # MCP 生成的真实 .glb/.gltf 放入 ./deployment/models/stations/ 即可在 /models/stations/... 实时生效
+      # 真实 .glb/.gltf 放入 ./deployment/models/stations/ 即可在 /models/stations/... 实时生效
       - ./deployment/models:/app/public/models:ro
       - model-uploads:${MODEL_UPLOAD_ROOT:-/app/storage/model-uploads}
     depends_on:
@@ -129,7 +155,7 @@ services:
       postgres:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:3000/healthz"]
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:3000/healthz"]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -142,6 +168,9 @@ services:
   simulator:
     image: ${BACKEND_IMAGE:-iiot-backend:local}
     container_name: iiot_simulator
+    cpus: "0.25"
+    mem_limit: 256m
+    logging: *default-logging
     command: ["node", "/app/sim.js"]
     environment:
       - EMQX_API=http://emqx:18083/api/v5
@@ -162,32 +191,13 @@ services:
     networks:
       - iiot_net
 
-  nginx:
-    image: nginx:1.27-alpine
-    container_name: iiot_nginx
-    ports:
-      - "${HTTP_PORT:-80}:80"
-      - "${HTTPS_PORT:-443}:443"
-    volumes:
-      - ./deployment/nginx-demo.conf:/etc/nginx/conf.d/default.conf:ro
-      - ./deployment/ssl:/etc/nginx/ssl:ro
-    depends_on:
-      backend:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1/healthz"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: 10s
-    restart: unless-stopped
-    networks:
-      - iiot_net
-
   prometheus:
     image: prom/prometheus:v2.55.1
     container_name: iiot_prometheus
     profiles: ["monitoring"]
+    cpus: "0.50"
+    mem_limit: 512m
+    logging: *default-logging
     ports:
       - "127.0.0.1:9090:9090"
     volumes:
@@ -208,6 +218,9 @@ services:
     image: grafana/grafana:11.3.1
     container_name: iiot_grafana
     profiles: ["monitoring"]
+    cpus: "0.50"
+    mem_limit: 512m
+    logging: *default-logging
     ports:
       - "127.0.0.1:3001:3000"
     environment:

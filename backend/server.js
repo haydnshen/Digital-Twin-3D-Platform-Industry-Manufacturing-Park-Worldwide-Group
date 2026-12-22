@@ -95,6 +95,7 @@ const authLimiter = rateLimit({
     handler: (req, res) => res.status(429).json({ error: 'too_many_attempts', message: '登录尝试过多，请 15 分钟后再试' }),
 });
 app.use('/api/auth/login', authLimiter);
+app.use('/api/auth/register', authLimiter);
 
 app.use(morgan('dev'));
 app.use(express.json({ limit: '5mb' }));
@@ -216,6 +217,8 @@ const ADMIN_UP = ['SUPER_ADMIN', 'ADMIN'];
 const OPS_UP = ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'];
 const DEMO_PUBLIC_SLOT_BINDING = process.env.DEMO_PUBLIC_SLOT_BINDING === '1';
 const ALLOW_PUBLIC_DEMO_IN_PROD = process.env.ALLOW_PUBLIC_DEMO_IN_PROD === '1';
+const ALLOW_PUBLIC_REGISTER = process.env.ALLOW_PUBLIC_REGISTER === '1'
+    || (process.env.ALLOW_PUBLIC_REGISTER !== '0' && process.env.NODE_ENV !== 'production');
 const PUBLIC_DEMO_GETS = process.env.PUBLIC_DEMO_GETS === '1'
     || (process.env.PUBLIC_DEMO_GETS !== '0' && process.env.NODE_ENV !== 'production');
 const ALWAYS_PUBLIC_GETS = new Set(['/geocode', '/readiness', '/sites/geo', '/site-search']);
@@ -763,6 +766,12 @@ app.get('/healthz', wrap(async (req, res) => {
 
 // 简易 Prometheus 指标（后续可接 prom-client）
 app.get('/metrics', wrap(async (req, res) => {
+    if (process.env.NODE_ENV === 'production' && process.env.METRICS_PUBLIC !== '1') {
+        const hasForwarded = Boolean(req.headers['x-forwarded-for'] || req.headers['cf-connecting-ip']);
+        if (hasForwarded) {
+            return res.status(403).json({ error: 'forbidden', message: 'metrics 仅限内网监控抓取' });
+        }
+    }
     const m = batchIngestor.getMetrics();
     let dbOk = 1; let modelFailed = 0; let openAlarms = 0;
     try {
@@ -837,6 +846,9 @@ app.post('/api/auth/login', wrap(async (req, res) => {
 
 // 自助注册（开放注册）：新用户默认 VIEWER 角色，注册后即可登录。
 app.post('/api/auth/register', wrap(async (req, res) => {
+    if (!ALLOW_PUBLIC_REGISTER) {
+        return res.status(403).json({ error: 'registration_disabled', message: '公开演示站已关闭自助注册，请点击游客演示模式或联系管理员' });
+    }
     const { username, password, displayName } = req.body || {};
     const err = validateString(username, { required: true, max: 80, pattern: SAFE_CODE_RE, label: 'username' })
         || validateString(displayName, { max: 120, pattern: SAFE_NAME_RE, label: 'displayName' });
