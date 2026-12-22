@@ -33,6 +33,19 @@ initMockData(genId);
 // ==========================================================================
 // Middleware
 // ==========================================================================
+const trustProxyHops = Number(process.env.TRUST_PROXY_HOPS ?? 1);
+if (Number.isFinite(trustProxyHops) && trustProxyHops > 0) {
+    app.set('trust proxy', trustProxyHops);
+}
+const trustCfHeader = process.env.TRUST_CF_HEADER === '1';
+function getClientIp(req) {
+    if (trustCfHeader) {
+        const cfIp = req.headers['cf-connecting-ip'];
+        if (typeof cfIp === 'string' && cfIp.trim()) return cfIp.split(',')[0].trim();
+    }
+    return req.ip || 'unknown';
+}
+
 const corsOrigin = process.env.CORS_ORIGIN || '*';
 if (process.env.NODE_ENV === 'production' && corsOrigin === '*') {
     console.error('[PROD] CORS_ORIGIN 不能为 *，请设置为具体前端域名');
@@ -47,25 +60,29 @@ app.use(helmet({
             defaultSrc: ["'self'"],
             scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", "blob:"],
             styleSrc: ["'self'", "'unsafe-inline'"],
-            imgSrc: ["'self'", "data:", "blob:"],
+            imgSrc: ["'self'", "data:", "blob:", "https://*.tile.openstreetmap.org"],
             fontSrc: ["'self'", "data:"],
             connectSrc: ["'self'", "ws:", "wss:"],
             workerSrc: ["'self'", "blob:"],
+            childSrc: ["'self'", "blob:"],
+            objectSrc: ["'none'"],
+            baseUri: ["'self'"],
+            frameAncestors: ["'self'"],
         },
     } : false,
     crossOriginEmbedderPolicy: false,
 }));
 
-// 通用 API 限流
+// 通用 API 限流（仅作用于 /api，避免静态资源/WASM/GeoJSON/GLB 和 /healthz 触发 429）
 const generalLimiter = rateLimit({
     windowMs: Number(process.env.RATE_LIMIT_WINDOW_MS || 60000),
     max: Number(process.env.RATE_LIMIT_MAX || 100),
     standardHeaders: true,
     legacyHeaders: false,
-    keyGenerator: (req) => req.ip || req.headers['x-forwarded-for'] || 'unknown',
+    keyGenerator: (req) => getClientIp(req),
     handler: (req, res) => res.status(429).json({ error: 'rate_limited', message: '请求过于频繁，请稍后再试' }),
 });
-app.use(generalLimiter);
+app.use('/api', generalLimiter);
 
 // 登录接口严格限流
 const authLimiter = rateLimit({
@@ -73,7 +90,7 @@ const authLimiter = rateLimit({
     max: Number(process.env.AUTH_RATE_LIMIT_MAX || 5),
     standardHeaders: true,
     legacyHeaders: false,
-    keyGenerator: (req) => req.ip || req.headers['x-forwarded-for'] || 'unknown',
+    keyGenerator: (req) => getClientIp(req),
     skipSuccessfulRequests: false,
     handler: (req, res) => res.status(429).json({ error: 'too_many_attempts', message: '登录尝试过多，请 15 分钟后再试' }),
 });
@@ -89,7 +106,26 @@ const modelUploadRoot = path.resolve(process.env.MODEL_UPLOAD_ROOT || path.join(
 
 // 导入模板仍由旧 frontend/templates 提供
 app.use('/templates', express.static(path.join(frontendPath, 'templates')));
-app.use('/models', express.static(path.join(frontendPath, 'models')));
+const modelsRoot = path.resolve(frontendPath, 'models');
+app.use('/models', (req, res, next) => {
+    if ((req.method !== 'GET' && req.method !== 'HEAD') || !/\.gltf$/i.test(req.path)) return next();
+    let relPath;
+    try {
+        relPath = decodeURIComponent(req.path).replace(/^\/+/, '');
+    } catch {
+        return next();
+    }
+    const target = path.resolve(modelsRoot, relPath);
+    if (!target.startsWith(modelsRoot + path.sep)) return next();
+    if (fs.existsSync(target)) return next();
+    const glbTarget = target.replace(/\.gltf$/i, '.glb');
+    if (glbTarget.startsWith(modelsRoot + path.sep) && fs.existsSync(glbTarget)) {
+        res.type('model/gltf-binary');
+        return res.sendFile(glbTarget);
+    }
+    return next();
+});
+app.use('/models', express.static(modelsRoot));
 app.use('/uploaded-models', express.static(modelUploadRoot, {
     fallthrough: false,
     immutable: true,
@@ -179,6 +215,7 @@ const ROLES = ['SUPER_ADMIN', 'ADMIN', 'OPERATOR', 'VIEWER'];
 const ADMIN_UP = ['SUPER_ADMIN', 'ADMIN'];
 const OPS_UP = ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'];
 const DEMO_PUBLIC_SLOT_BINDING = process.env.DEMO_PUBLIC_SLOT_BINDING === '1';
+const ALLOW_PUBLIC_DEMO_IN_PROD = process.env.ALLOW_PUBLIC_DEMO_IN_PROD === '1';
 const PUBLIC_DEMO_GETS = process.env.PUBLIC_DEMO_GETS === '1'
     || (process.env.PUBLIC_DEMO_GETS !== '0' && process.env.NODE_ENV !== 'production');
 const ALWAYS_PUBLIC_GETS = new Set(['/geocode', '/readiness', '/sites/geo', '/site-search']);
@@ -229,7 +266,11 @@ function validateProductionConfig() {
         errors.push('SEED_PASSWORD 未设置或仍为默认/占位值');
     }
     if (process.env.PUBLIC_DEMO_GETS !== '0') {
-        errors.push('PUBLIC_DEMO_GETS 在生产环境必须为 0');
+        if (ALLOW_PUBLIC_DEMO_IN_PROD && process.env.PUBLIC_DEMO_GETS === '1') {
+            console.warn('[PROD-DEMO] 已显式启用 ALLOW_PUBLIC_DEMO_IN_PROD=1 + PUBLIC_DEMO_GETS=1：仅放行公开只读 GET 接口，所有写操作仍受 JWT/RBAC 保护。');
+        } else {
+            errors.push('PUBLIC_DEMO_GETS 在生产环境必须为 0（若为公开只读演示站，需同时设置 ALLOW_PUBLIC_DEMO_IN_PROD=1 和 PUBLIC_DEMO_GETS=1）');
+        }
     }
     if (process.env.DEMO_PUBLIC_SLOT_BINDING === '1') {
         errors.push('DEMO_PUBLIC_SLOT_BINDING 在生产环境必须为 0');
@@ -1638,6 +1679,7 @@ app.get('/api/readiness', wrap(async (req, res) => {
         checks.productionNodeEnv = checks.nodeEnv === 'production';
         checks.publicDemoGets = PUBLIC_DEMO_GETS;
         checks.publicDemoOff = !PUBLIC_DEMO_GETS;
+        checks.allowPublicDemoInProd = ALLOW_PUBLIC_DEMO_IN_PROD;
         checks.corsNotWildcard = process.env.NODE_ENV !== 'production' || (process.env.CORS_ORIGIN && process.env.CORS_ORIGIN !== '*' && process.env.CORS_ORIGIN !== '<MUST_SET_IN_PROD>');
         checks.demoSlotBindingOff = process.env.DEMO_PUBLIC_SLOT_BINDING !== '1';
         checks.helmetCsp = process.env.HELMET_CSP === 'strict';
@@ -1647,6 +1689,7 @@ app.get('/api/readiness', wrap(async (req, res) => {
         checks.database = false;
         checks.error = err.message;
     }
+    const publicDemoAllowed = checks.allowPublicDemoInProd && checks.publicDemoGets;
     const required = [
         checks.database,
         checks.sites > 0,
@@ -1658,13 +1701,13 @@ app.get('/api/readiness', wrap(async (req, res) => {
         checks.productionNodeEnv,
         checks.jwtSecretStrong,
         checks.corsNotWildcard,
-        checks.publicDemoOff,
+        checks.publicDemoOff || publicDemoAllowed,
         checks.demoSlotBindingOff,
     ];
     const ready = required.every(Boolean);
     res.status(ready ? 200 : 503).json({
         ready,
-        mode: ready ? 'deployable-demo' : 'incomplete',
+        mode: ready ? (publicDemoAllowed ? 'public-demo' : 'deployable-demo') : 'incomplete',
         checks,
         next: ready
             ? ['Connect real gateways or import customer telemetry when available.', 'Upload supplier-authored GLB models and bind them to assets.', 'Replace buffered upload MVP with streaming upload before large GLB production use.']
@@ -1679,13 +1722,15 @@ function modelFileAvailable(fileUri) {
     if (clean.startsWith('uploaded-models/')) {
         const rel = clean.replace(/^uploaded-models\//, '').split('/').map(decodeURIComponent).join(path.sep);
         const target = path.resolve(modelUploadRoot, rel);
-        return target.startsWith(modelUploadRoot) && fs.existsSync(target);
+        return target.startsWith(modelUploadRoot + path.sep) && fs.existsSync(target);
     }
-    return [
-        path.join(webDist, clean),
-        path.join(frontendPath, clean),
-        path.join(__dirname, 'public', clean),
-    ].some((p) => fs.existsSync(p));
+    const candidates = [clean];
+    if (/\.gltf$/i.test(clean)) candidates.push(clean.replace(/\.gltf$/i, '.glb'));
+    const roots = [webDist, frontendPath, path.join(__dirname, 'public')].map((r) => path.resolve(r));
+    return roots.some((root) => candidates.some((rel) => {
+        const target = path.resolve(root, rel);
+        return target.startsWith(root + path.sep) && fs.existsSync(target);
+    }));
 }
 
 app.get('/api/energy/summary', wrap(async (req, res) => {

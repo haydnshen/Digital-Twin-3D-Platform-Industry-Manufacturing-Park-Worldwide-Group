@@ -6,6 +6,7 @@
 .env.*.local
 .aider*
 .claude/
+.agents/
 .kimi/
 .mcp/
 /export-debug-zip
@@ -113,3 +114,5 @@ __pycache__/
 *.pyo
 .vercel
 .env*
+!deployment/.env.demo.example
+

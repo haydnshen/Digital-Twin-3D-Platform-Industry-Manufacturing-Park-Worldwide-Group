@@ -14,13 +14,49 @@ async function resJson(res) {
   return { ok: res.ok, status: res.status, body };
 }
 
-// 公开演示模式（游客 token）：页面无后端可连，REST 请求不发出、立即失败，
-// 调用方按已有 try/catch 走内置 Mock 回落 —— 避免控制台 404/500 报错噪音。
+// 公开演示模式（游客 token）：先探测同源后端 /healthz 是否可达。
+// - 后端在线（VPS Docker）：放行只读 GET/HEAD 走真实 API，写操作直接拦截提示登录；
+// - 无后端（Vercel 等纯静态托管）：立即抛出以触发调用方 Mock 回落，避免控制台 404/500 噪音。
+let backendProbePromise = null;
+
+export function probeBackendOnline() {
+  if (!backendProbePromise) {
+    backendProbePromise = (async () => {
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 2500) : null;
+      try {
+        const res = await fetch(`${apiBase()}/healthz`, {
+          method: 'GET',
+          cache: 'no-store',
+          ...(controller ? { signal: controller.signal } : {}),
+        });
+        if (!res.ok) return false;
+        const ct = res.headers.get('content-type') || '';
+        if (!ct.includes('application/json')) return false;
+        const data = await res.json();
+        return data?.status === 'healthy';
+      } catch {
+        return false;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    })();
+  }
+  return backendProbePromise;
+}
+
 function isDemoMode() {
   try { return localStorage.getItem('dt_auth_token') === 'demo-guest'; } catch { return false; }
 }
-async function demoAwareFetch(url, opts) {
-  if (isDemoMode()) throw new Error('demo mode: backend unreachable');
+
+async function demoAwareFetch(url, opts = {}) {
+  if (!isDemoMode()) return fetch(url, opts);
+  const method = String(opts?.method || 'GET').toUpperCase();
+  if (method !== 'GET' && method !== 'HEAD') {
+    throw new Error('演示访客模式仅支持只读浏览，请登录管理员账号后操作');
+  }
+  const online = await probeBackendOnline();
+  if (!online) throw new Error('demo mode: backend unreachable');
   return fetch(url, opts);
 }
 
@@ -991,13 +1027,15 @@ function throwApiError(res, label) {
 export function createDataClient({ onTelemetry, onStatus, assetCodes = [] } = {}) {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const host = location.hostname || 'localhost';
-  // 与后端 API 同源；vite dev(5174) 下回退到后端 3000
-  const port = location.port === '5174' ? '3000' : (location.port || '3000');
-  const url = `${proto}://${host}:${port}/ws/telemetry`;
-  // 公开演示模式（游客 token）：无后端可连，跳过 WS 避免无限重连与 CSP 违规噪音
+  // 与后端 API 同源（支持 80/443 无端口直连）；vite dev(5174) 下回退到后端 3000
+  const wsHost = location.port === '5174'
+    ? `${host}:3000`
+    : (location.host || `${host}:3000`);
+  const url = `${proto}://${wsHost}/ws/telemetry`;
   const demoMode = isDemoMode();
   let ws;
   let timer;
+  let closed = false;
   let currentAssetCodes = new Set(assetCodes.filter(Boolean));
   let broadcastAll = false;
 
@@ -1008,6 +1046,7 @@ export function createDataClient({ onTelemetry, onStatus, assetCodes = [] } = {}
   }
 
   function connect() {
+    if (closed) return;
     try {
       ws = new WebSocket(url);
     } catch {
@@ -1035,13 +1074,21 @@ export function createDataClient({ onTelemetry, onStatus, assetCodes = [] } = {}
     };
   }
   function reconnect() {
+    if (closed) return;
     clearTimeout(timer);
     timer = setTimeout(connect, 4000);
   }
 
-  if (!demoMode) connect();
+  if (!demoMode) {
+    connect();
+  } else {
+    // 公开演示模式：仅当探测到后端健康在线时才建立 WS 订阅实时仿真数据；纯静态托管跳过避免无限重连
+    probeBackendOnline().then((online) => {
+      if (online && !closed) connect();
+    });
+  }
   return {
-    close: () => { clearTimeout(timer); ws && ws.close(); },
+    close: () => { closed = true; clearTimeout(timer); ws && ws.close(); },
     subscribe(assetCodesToAdd) {
       let changed = false;
       for (const code of assetCodesToAdd) {

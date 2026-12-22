@@ -5,9 +5,17 @@ export function getAuthToken() {
   return localStorage.getItem(TOKEN_KEY) || '';
 }
 
+export function isDemoGuest() {
+  try {
+    return getAuthToken() === 'demo-guest';
+  } catch {
+    return false;
+  }
+}
+
 export function authHeaders(extra = {}) {
   const token = getAuthToken();
-  return token ? { ...extra, Authorization: `Bearer ${token}` } : extra;
+  return token && token !== 'demo-guest' ? { ...extra, Authorization: `Bearer ${token}` } : extra;
 }
 
 export function getAuthUser() {

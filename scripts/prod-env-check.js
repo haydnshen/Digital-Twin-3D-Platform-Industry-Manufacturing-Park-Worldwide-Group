@@ -70,7 +70,11 @@ if (env.NODE_ENV === 'production') {
     }
 
     if (env.PUBLIC_DEMO_GETS !== '0') {
-        failures.push('PUBLIC_DEMO_GETS 在生产环境必须为 0');
+        if (env.ALLOW_PUBLIC_DEMO_IN_PROD === '1' && env.PUBLIC_DEMO_GETS === '1') {
+            warns.push('已启用 ALLOW_PUBLIC_DEMO_IN_PROD=1 + PUBLIC_DEMO_GETS=1（公开只读演示模式；写操作仍需 JWT/RBAC）');
+        } else {
+            failures.push('PUBLIC_DEMO_GETS 在生产环境必须为 0（公开只读演示需同时设 ALLOW_PUBLIC_DEMO_IN_PROD=1 和 PUBLIC_DEMO_GETS=1）');
+        }
     }
     if (env.DEMO_PUBLIC_SLOT_BINDING === '1') {
         failures.push('DEMO_PUBLIC_SLOT_BINDING 在生产环境必须为 0 或未设置');
