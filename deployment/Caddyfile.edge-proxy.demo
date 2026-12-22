@@ -1,0 +1,57 @@
+# 方案 2：入口小鸡（香港 / 新加坡 / 日本优化线路）Caddy 反代模板
+# 架构：公网客户 --HTTPS/HTTP3--> 入口小鸡 Caddy --Tailscale 内网--> 主力机 <MAIN_VPS_TAILSCALE_IP>:3000
+# 主力机零公网 Web 端口、不改 SSH、不暴露源站 IP。
+#
+# 使用步骤（在入口小鸡上执行）：
+#   1. 将本文件复制到入口小鸡 /etc/caddy/Caddyfile
+#   2. 将 twin.example.com 替换为实际演示子域名
+#   3. 将 <MAIN_VPS_TAILSCALE_IP> 替换为主力机的 Tailscale IPv4 地址
+#   4. 校验并重载：sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
+#
+# 前置条件：
+#   - 入口小鸡与主力机已加入同一 Tailnet，且入口小鸡能访问 http://<MAIN_VPS_TAILSCALE_IP>:3000/healthz
+#   - Cloudflare DNS 灰云（DNS only）A 记录指向入口小鸡公网 IP <EDGE_PROXY_IP>
+#   - 入口小鸡 UFW 放行 80/tcp、443/tcp、443/udp（HTTP/3 QUIC）
+#
+# 演示后干净收口（在入口小鸡上执行）：
+#   - 停止对外服务：sudo systemctl disable --now caddy
+#   - （可选）删除 Cloudflare 上 twin.example.com 的 A 记录，公网零暴露
+
+twin.example.com {
+	# 启用 Zstd + Gzip 压缩，加速 JS / CSS / GeoJSON / JSON 首屏加载
+	encode zstd gzip
+
+	# 请求体大小上限，与后端 MODEL_UPLOAD_LIMIT (200MB) 对齐
+	request_body {
+		max_size 200MB
+	}
+
+	# 基础安全响应头（隐藏 Server 指纹）
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+		X-Frame-Options "SAMEORIGIN"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# Vite 哈希静态资源强缓存
+	@assets path /assets/*
+	header @assets Cache-Control "public, max-age=31536000, immutable"
+
+	# 3D 模型静态文件长缓存（替换同名模型时建议改版本号或刷新缓存）
+	@models path /models/* /uploaded-models/*
+	header @models Cache-Control "public, max-age=604800"
+
+	# 仅限内网抓取的指标端点，在公网入口层直接返回 404
+	@internal path /metrics /metrics/*
+	respond @internal 404
+
+	# 经 Tailscale 内网回源至主力机 backend（Caddy 自动处理 /ws/telemetry WebSocket 升级）
+	reverse_proxy http://<MAIN_VPS_TAILSCALE_IP>:3000 {
+		transport http {
+			dial_timeout 10s
+			response_header_timeout 60s
+		}
+	}
+}
