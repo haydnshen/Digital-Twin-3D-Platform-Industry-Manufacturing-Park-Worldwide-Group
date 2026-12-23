@@ -116,3 +116,24 @@ __pycache__/
 .env*
 !deployment/.env.demo.example
 
+
+# ====================================================================
+# 7. 数据库备份 / 凭据文件 / 抓包 (Backups, Credentials & Captures)
+#    scripts/backup-postgres.sh 默认输出到 ./backups/，含整库数据，绝不入库。
+# ====================================================================
+/backups/
+*.sql.gz
+*.dump
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa*
+id_ed25519*
+id_ecdsa*
+.npmrc
+.netrc
+.git-credentials
+credentials.json
+service-account*.json
+*.har
