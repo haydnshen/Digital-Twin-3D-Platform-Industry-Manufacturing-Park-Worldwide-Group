@@ -2,6 +2,15 @@
 import { meterAt, siteMWAt } from '../model/plant-model.mjs';
 import { num } from './format.js';
 
+// 有独立三维模型的能源站房 (资产编码, 名称)。只有苏州园区有站房台账，其他园区不加载模型。
+export const STATION_ASSETS = {
+  'SITE-EAST-01': {
+    ELECTRICAL: [['SUBSTATION-01', '总变电站']],
+    THERMAL: [['HEAT-EX-01', '换热站']],
+    ENERGY: [['CHILLER-01', '制冷机站'], ['AIR-STATION-01', '空压机站']],
+  },
+};
+
 export const TOPIC_LAYER_DEFS = {
   ELECTRICAL: {
     title: '电力专题', color: 0x67e8f9, station: '总变电站', page: 'power',

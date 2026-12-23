@@ -552,6 +552,10 @@ export async function start({ params, siteCode, buildings, roads, progress, fail
     focus: (code) => goCode(code),
   };
   if (isAdmin() && !embed) {
+    // 刚登录：直接展开工具面板，"系统管理"就在里面
+    try {
+      if (sessionStorage.getItem('dt_open_tools')) { sessionStorage.removeItem('dt_open_tools'); toolsToggle.click(); }
+    } catch { /* 隐私模式下忽略 */ }
     import('./ui/admin.js').then(({ initAdmin }) => initAdmin({ section: $('tools-admin'), site, hooks: adminHooks })).catch(() => showToast('管理工具加载失败'));
   }
 

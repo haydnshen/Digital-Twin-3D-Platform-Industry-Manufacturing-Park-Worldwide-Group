@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
 // 统一模型加载器：支持 glTF/glb（含 Draco/KTX2）、自动处理坐标归一化与 LOD 占位。
 // 真实精模路径未配置时返回占位几何体，并在 metadata.note 中标识。
@@ -15,6 +16,7 @@ let ktx2Loader = null;
 export function createModelLoader(renderer) {
   const loader = new GLTFLoader();
   loader.setDRACOLoader(dracoLoader);
+  loader.setMeshoptDecoder(MeshoptDecoder);
   if (renderer) {
     ktx2Loader = new KTX2Loader();
     ktx2Loader.setTranscoderPath(`${BASE}vendor/basis/`);

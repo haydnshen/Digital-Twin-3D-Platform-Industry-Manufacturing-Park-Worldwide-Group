@@ -124,7 +124,7 @@ sudo bash scripts/vps-hardening-audit.sh --mode=edge-proxy --domain=<你的真�
 1. **演示体验**：无痕窗口打开 `https://<你的真实演示子域名>`，应直接进入页面 (打开链接即访客，不弹登录框)；确认 Console 无 CSP/429 报错，Network 里 `api/live/snapshot` 约每 10 秒返回 200 且 `source` 为 `mqtt`，页面标注“模拟数据”。
 2. **管理员首次改密**：点页面右上角“登录”。`grep '^SEED_PASSWORD=' deployment/.env.demo` 查看初始密码，使用 `super` 登录后按提示立即改为个人强密码 (已改过密的现网无需再做)。
 3. **Exit Node 回归**：挂主力机出口的设备外网连通与延迟正常。
-4. **模型热更新**：后续收到设计院 `.glb` 后，经 Tailscale 内网 `scp` 放到主力机 `deployment/models/stations/`，无需重建镜像。
+4. **站房模型替换**：收到设计院 `.glb` 后，用 `admin` 登录页面 → 工具 → 系统管理 → **站房模型（上传 / 替换）**，预览确认后立即生效，可随时恢复历史版本，见 `MODEL_UPLOAD_SOP.md`。
 
 ### Step 5：演示后干净收口
 

@@ -140,6 +140,7 @@ describe('访客安全与静态回退', () => {
             ['POST', '/api/assets'], ['DELETE', '/api/assets/B01-F01-D01'], ['PATCH', '/api/assets/B01-F01-D01/slot-binding'],
             ['POST', '/api/assets/import'], ['POST', '/api/points'], ['PATCH', '/api/alarms/x'], ['POST', '/api/alarms/x/workorder'],
             ['POST', '/api/workorders'], ['POST', '/api/users'], ['PATCH', '/api/users/x'], ['POST', '/api/model-uploads'],
+            ['POST', '/api/models/bind'], ['POST', '/api/models/activate'],
             ['POST', '/api/spare-parts'], ['PUT', '/api/live/snapshot'], ['DELETE', '/api/safety-fences/x'],
             ['POST', '/api/scada-adapters'], ['POST', '/api/auth/change-password'], ['DELETE', '/api/auth/login'],
             ['POST', '/api/does-not-exist'],
@@ -152,7 +153,7 @@ describe('访客安全与静态回退', () => {
 
     test('私有 GET 未登录 401', async () => {
         for (const url of ['/api/users', '/api/points', '/api/audit-logs', '/api/devices', '/api/sites',
-            '/api/edge-gateways', '/api/history?assetCode=x', '/api/latest?assetCode=x', '/api/workorders', '/api/auth/me']) {
+            '/api/edge-gateways', '/api/history?assetCode=x', '/api/latest?assetCode=x', '/api/workorders', '/api/auth/me', '/api/models/stations']) {
             const res = await request(url);
             assert.equal(res.status, 401, `${url} → ${res.status}`);
         }
@@ -167,10 +168,19 @@ describe('访客安全与静态回退', () => {
     });
 
     test('缺失的静态资源 404，不回退到首页', async () => {
-        for (const url of ['/assets/index-deadbeef.js', '/twin/assets/nope.css']) {
+        for (const url of ['/assets/index-deadbeef.js', '/twin/assets/nope.css',
+            '/posters/nope.webp', '/models/stations/nope.glb', '/uploaded-models/nope/model.glb']) {
             const res = await request(url);
             assert.equal(res.status, 404, url);
             assert.ok(!res.headers.get('content-type').includes('text/html'), url);
+        }
+    });
+
+    test('两个园区的海报随包发布', async () => {
+        for (const slug of ['sz', 'de']) {
+            const res = await request(`/posters/${slug}.webp`);
+            assert.equal(res.status, 200, slug);
+            assert.equal(res.headers.get('content-type'), 'image/webp', slug);
         }
     });
 

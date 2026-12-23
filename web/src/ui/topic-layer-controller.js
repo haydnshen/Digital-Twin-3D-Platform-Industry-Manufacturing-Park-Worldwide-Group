@@ -3,8 +3,7 @@ import * as THREE from 'three/webgpu';
 import { attribute, float, fract, mix, step, time, uniform } from 'three/tsl';
 import { series } from '../model/plant-model.mjs';
 import { hrefOf } from '../model/page-manifest.mjs';
-import { TOPIC_LAYER_DEFS } from '../data/topic-layer-data.js';
-import { getAuthToken } from '../data/auth-client.js';
+import { STATION_ASSETS, TOPIC_LAYER_DEFS } from '../data/topic-layer-data.js';
 import { sparkSvg } from './spark.js';
 import { openModal } from './modal.js';
 
@@ -87,32 +86,40 @@ export function createTopicLayers({ campus, legend, site, embed, onChange }) {
 
   async function openStation(code) {
     const def = TOPIC_LAYER_DEFS[code];
-    let preview = null;
+    const previews = [];
     const modal = openModal({
       title: def.station,
       wide: true,
-      html: `<div class="station-model" hidden></div>
+      html: `<div class="station-models" hidden></div>
         <dl class="station-kpis">${def.metrics(snapshot).map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
         <div class="station-rows">${def.rows(snapshot).map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('')}</div>
         <div class="trend"><span>${def.trend[0]} · 近 24 小时</span>${sparkSvg(series(site, snapshot.t, 24 * 3600_000, 72, def.trend[1]).map((p) => p.v), `#${def.color.toString(16).padStart(6, '0')}`)}</div>
         <a class="open-page" href="./index.html${hrefOf(`${site.slug}/${def.page}`)}"${embed ? ' target="_top"' : ''}>打开数据页</a>`,
-      onClose: () => preview?.showFallback(),
+      onClose: () => previews.forEach((p) => p.dispose()),
     });
-    // 站房三维模型：仅登录且后端登记了模型文件时才加载
-    if (!getAuthToken()) return;
-    try {
-      const { fetchStationDetail } = await import('../data/data-client.js');
-      const assetCode = { ELECTRICAL: 'SUBSTATION-01', THERMAL: 'HEAT-EX-01', ENERGY: 'CHILLER-01' }[code];
-      const ref = (await fetchStationDetail(assetCode))?.asset?.model_ref;
-      if (!ref || !modal.el.isConnected) return;
-      const { createStationModelPreview } = await import('./station-model-preview.js');
-      const host = modal.body.querySelector('.station-model');
-      host.hidden = false;
-      preview = createStationModelPreview(host);
-      preview.show(ref);
-    } catch {
-      /* 模型预览是可选项 */
-    }
+    // 站房三维模型 (访客可见)：后端确认文件存在才加载；没有模型或加载失败就只显示数据
+    const host = modal.body.querySelector('.station-models');
+    await Promise.all((STATION_ASSETS[site.code]?.[code] || []).map(async ([assetCode, name]) => {
+      try {
+        const { fetchStationDetail } = await import('../data/data-client.js');
+        const { model } = await fetchStationDetail(assetCode);
+        if (!model?.available || !modal.el.isConnected) return;
+        const { createStationModelPreview } = await import('./station-model-preview.js');
+        if (!modal.el.isConnected) return;
+        const figure = document.createElement('figure');
+        figure.innerHTML = '<div class="station-model"></div><figcaption></figcaption>';
+        figure.querySelector('figcaption').textContent = `${name} · 三维模型（运行读数为模拟数据）`;
+        host.append(figure);
+        host.hidden = false;
+        const preview = createStationModelPreview(figure.firstChild);
+        previews.push(preview);
+        if (await preview.show(model.ref)) return;
+        figure.remove();
+        host.hidden = !host.children.length;
+      } catch {
+        /* 模型预览是可选项 */
+      }
+    }));
   }
 
   legend.addEventListener('click', (e) => {

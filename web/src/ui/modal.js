@@ -1,7 +1,7 @@
 // 统一弹窗：点遮罩 / × / Esc 关闭。
 const stack = [];
 
-export function openModal({ title, html, wide = false, className = '', onClose }) {
+export function openModal({ title, html, wide = false, className = '', canClose, onClose }) {
   const el = document.createElement('div');
   el.className = 'modal';
   el.innerHTML = `<div class="modal-card ${wide ? 'wide' : ''} ${className}" role="dialog" aria-modal="true">
@@ -13,7 +13,7 @@ export function openModal({ title, html, wide = false, className = '', onClose }
   body.innerHTML = html;
   function close() {
     const i = stack.indexOf(close);
-    if (i < 0) return;
+    if (i < 0 || (canClose && !canClose())) return;
     stack.splice(i, 1);
     el.remove();
     onClose?.();

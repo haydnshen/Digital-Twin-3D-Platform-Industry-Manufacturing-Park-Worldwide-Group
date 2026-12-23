@@ -28,25 +28,15 @@
   - 未压缩单站房目标 **< 15 MB**；启用 **Draco 几何压缩**（仓库已内置解码器）后通常 **1–5 MB**。
   - 若使用 KTX2/Basis 纹理，仓库 `web/public/vendor/basis` 也已就位。
 
-## 3. 交付与热更新路径（Docker VPS）
+## 3. 交付与上传
 
-将导出的 `.glb` 放到 VPS 仓库目录：
+设计院只需交付 `.glb` 文件。收到后由客户管理员在页面里上传替换，不需要 SSH 或重启：
 
-```text
-deployment/models/stations/
-├── substation-demo.glb
-├── thermal-demo.glb
-├── air-compressor-demo.glb
-└── chiller-demo.glb
-```
+**登录 → 工具 → 系统管理 → 站房模型（上传 / 替换）** → 选文件 → 预览 → 确认替换
 
-`docker-compose.demo.yml` 已将该目录只读挂载到容器 `/app/public/models/`，放入后无需重建镜像即可通过以下地址访问：
+完整步骤、权限与失败回退见 [`MODEL_UPLOAD_SOP.md`](../MODEL_UPLOAD_SOP.md) 第 3 节。上传时按站房选择，文件名不影响绑定。
 
-```text
-http://<你的VPS_IP或域名>/models/stations/substation-demo.glb
-```
-
-*(注：当前 `db/init.sql` 种子记录后缀是 `.gltf`；拿到 `.glb` 后在 Stage 3 统一切换引用为 `.glb`，或在导出时同步确认扩展名。)*
+运维备用方式：把文件按第 1 节的文件名放进主力机的 `deployment/models/stations/`（只读挂载到容器，无需重建镜像）。页面上传过模型的站房以页面上传的为准。
 
 ## 4. 设计院 BIM / Revit / SketchUp / 3ds Max 导出转 GLB 要点
 

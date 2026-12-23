@@ -20,6 +20,7 @@ const { syncPlantAssets } = require('./lib/plant-sync');
 const { createPersistGate, startRetention } = require('./lib/telemetry-policy');
 const multer = require('multer');
 const { saveUploadedModel, useObjectStorage } = require('./lib/storage-adapter');
+const { inspectModelFile, sha256File, decodeFilename } = require('./lib/model-file');
 const fs = require('fs');
 const crypto = require('crypto');
 const XLSX = require('xlsx');
@@ -65,7 +66,8 @@ app.use(helmet({
             styleSrc: ["'self'", "'unsafe-inline'"],
             imgSrc: ["'self'", "data:", "blob:", "https://*.tile.openstreetmap.org"],
             fontSrc: ["'self'", "data:"],
-            connectSrc: ["'self'", "ws:", "wss:"],
+            // blob:/data: —— GLB 内嵌贴图与上传前的本地预览都经由 fetch(blob:) 读取
+            connectSrc: ["'self'", "ws:", "wss:", "blob:", "data:"],
             workerSrc: ["'self'", "blob:"],
             childSrc: ["'self'", "blob:"],
             objectSrc: ["'none'"],
@@ -130,11 +132,8 @@ app.use('/models', (req, res, next) => {
     return next();
 });
 app.use('/models', express.static(modelsRoot));
-app.use('/uploaded-models', express.static(modelUploadRoot, {
-    fallthrough: false,
-    immutable: true,
-    maxAge: '1h',
-}));
+// 每次上传都是新目录，URL 不复用，可长缓存；缺失走下方统一 404
+app.use('/uploaded-models', express.static(modelUploadRoot, { immutable: true, maxAge: '1h' }));
 // 前端入口 index.html 禁止缓存：容器重建后 JS/CSS 带内容 hash 变化，
 // 若浏览器缓存旧 index.html 会引用已失效的旧 hash 导致白屏。强制每次重新校验入口。
 app.use((req, res, next) => {
@@ -156,6 +155,8 @@ const webStatic = express.static(webDist, {
 });
 app.use(webStatic);
 app.use('/twin', webStatic);
+// 模型与海报同理：缺失时返回 404，不能回退成 200 的首页 HTML
+app.use(['/models', '/uploaded-models', '/posters', '/twin/posters'], missingAsset);
 
 // ==========================================================================
 // PostgreSQL Pool
@@ -317,6 +318,7 @@ validateProductionConfig();
 
 // 写操作角色规则 (path 为去掉 /api 前缀后的相对路径)；GET 默认任意登录用户(含 VIEWER)可读
 const WRITE_RULES = [
+    { test: (m, p) => p.startsWith('/models/stations'), roles: ADMIN_UP },       // 站房模型管理(含查询)仅管理员
     { test: (m, p) => p.startsWith('/users'), roles: ['SUPER_ADMIN'] },          // 用户管理(含查询)仅开发方
     { test: (m, p) => m === 'POST' && p.startsWith('/assets/import'), roles: ADMIN_UP },
     { test: (m, p) => ['POST','PATCH','PUT','DELETE'].includes(m) && /^\/assets(\/|$)/.test(p), roles: ADMIN_UP },
@@ -341,14 +343,16 @@ const WRITE_RULES = [
     { test: (m, p) => ['POST','PATCH','PUT','DELETE'].includes(m) && /^\/inspection-reports(\/|$)/.test(p), roles: OPS_UP },
 ];
 
-// 匿名访问公开 GET 时，响应里不得带任何口令字段 (如 assets.parameters.comm.password)
+// 匿名访问公开 GET 时，响应里不得带任何口令字段 (如 assets.parameters.comm.password)，
+// 也不带模型上传者账号与原始文件名 (常含客户/项目名称)
+const GUEST_HIDDEN_KEYS = new Set(['password', 'password_hash', 'originalName', 'uploadedBy', 'versionNote']);
 function hideSecretsFromGuest(req, res) {
     const h = req.headers.authorization || '';
     if (h.startsWith('Bearer ')) {
         try { jwt.verify(h.slice(7), JWT_SECRET); return; } catch { /* 视为访客 */ }
     }
     res.json = (body) => res.type('application/json')
-        .send(JSON.stringify(body, (key, value) => (key === 'password' || key === 'password_hash' ? undefined : value)));
+        .send(JSON.stringify(body, (key, value) => (GUEST_HIDDEN_KEYS.has(key) ? undefined : value)));
 }
 
 // 当前方法+路径是否有已注册的接口 (仅用于给不存在的 GET 返回 404 而非 401；不参与放行判断)
@@ -807,6 +811,8 @@ function connectMqtt() {
 
 // ── WebSocket 遥测广播：前端经后端取实时(不直连 EMQX，避免暴露 MQTT 凭证) ──
 const httpServer = http.createServer(app);
+// Node 默认 5 分钟收不完请求体就断开：慢网上传大模型会被误杀 (请求头仍受 60s 限制)
+httpServer.requestTimeout = 30 * 60 * 1000;
 // 匿名可连：限制单帧大小与订阅数量
 const wss = new WebSocketServer({ server: httpServer, path: '/ws/telemetry', maxPayload: 64 * 1024 });
 const WS_MAX_SUBSCRIPTIONS = 2000;
@@ -1676,20 +1682,7 @@ app.get('/api/model-versions', wrap(async (req, res) => {
 // 在交付管线离线转换为 GLB 后上传（见 MODEL_UPLOAD_SOP.md）；运行时不再自动转换。
 const DIRECT_MODEL_FORMATS = new Set(['glb', 'gltf']);
 const ALLOWED_MODEL_FORMATS = new Set([...DIRECT_MODEL_FORMATS]);
-
-// glTF/GLB 载荷头校验：扩展名可伪造，须校验魔数/JSON 起始，fail-fast 拒绝坏文件。
-function isValidGltfPayload(buf, ext) {
-    if (!buf || buf.length < 4) return false;
-    if (ext === 'glb') {
-        // glb 头 12 字节：magic=0x46546C67 ('glTF')
-        return buf.length >= 12 && buf.readUInt32LE(0) === 0x46546C67;
-    }
-    if (ext === 'gltf') {
-        const head = buf.slice(0, 256).toString('utf8').replace(/^\uFEFF/, '').trimStart();
-        return head.startsWith('{') || head.startsWith('[');
-    }
-    return false;
-}
+const MODEL_UPLOAD_LIMIT = Number(process.env.MODEL_UPLOAD_LIMIT || 209715200);
 
 function cleanPathPart(value, fallback = 'unknown') {
     const s = String(value || '').trim()
@@ -1699,11 +1692,6 @@ function cleanPathPart(value, fallback = 'unknown') {
         .replace(/^-+|-+$/g, '')
         .slice(0, 80);
     return s || fallback;
-}
-
-function publicUploadUri(absPath) {
-    const rel = path.relative(modelUploadRoot, absPath).split(path.sep).map(encodeURIComponent).join('/');
-    return `/uploaded-models/${rel}`;
 }
 
 function uploadStoragePath({ siteCode, assetCode, uploadId, filename }) {
@@ -1732,7 +1720,7 @@ const modelUploadMulter = multer({
             cb(null, `${genId('tmp')}-${cleanPathPart(file.originalname, 'model')}`);
         },
     }),
-    limits: { fileSize: Number(process.env.MODEL_UPLOAD_LIMIT || 209715200) },
+    limits: { fileSize: MODEL_UPLOAD_LIMIT },
     fileFilter: (req, file, cb) => {
         const ext = (file.originalname.split('.').pop() || '').toLowerCase();
         if (ALLOWED_MODEL_FORMATS.has(ext)) cb(null, true);
@@ -1744,107 +1732,167 @@ function handleModelUpload(req, res) {
     return new Promise((resolve, reject) => {
         modelUploadMulter(req, res, (err) => {
             if (err) {
-                if (err.code === 'LIMIT_FILE_SIZE') return reject({ status: 413, message: 'file_too_large' });
-                if (err.message?.startsWith('unsupported_model_format')) return reject({ status: 415, message: err.message });
-                return reject({ status: 400, message: err.message });
+                if (err.code === 'LIMIT_FILE_SIZE') return reject({ status: 413, code: 'file_too_large', message: `文件超过上限 ${Math.floor(MODEL_UPLOAD_LIMIT / 1048576)} MB，请让设计院压缩后重新导出` });
+                if (err.message?.startsWith('unsupported_model_format')) return reject({ status: 415, code: 'unsupported_model_format', message: '只支持 .glb 文件（.gltf 需内嵌全部数据）；IFC/Revit/FBX 请先由设计院导出为 .glb' });
+                return reject({ status: 400, code: 'upload_failed', message: err.message });
             }
             resolve();
         });
     });
 }
 
-app.post('/api/model-uploads',
-    wrap(async (req, res) => {
-        try {
-            await handleModelUpload(req, res);
-        } catch (uploadErr) {
-            const status = uploadErr.status || 400;
-            const message = uploadErr.message || 'upload_failed';
-            return res.status(status).json({ error: message });
-        }
-        const uploaded = req.file;
-        if (!uploaded) return res.status(400).json({ error: 'file_required' });
+// 把资产指向某个模型 (modelRef=null 表示撤下)；保留 slotBinding 里已有的场景槽位
+const bindAssetModel = (db, { assetCode, modelRef, versionId = null }) => db.query(`
+    UPDATE assets
+    SET model_ref = $1,
+        parameters = parameters || jsonb_build_object('slotBinding',
+            jsonb_build_object('slotRef', asset_code) || COALESCE(parameters->'slotBinding', '{}'::jsonb) || $2::jsonb),
+        updated_at = NOW()
+    WHERE asset_code = $3
+`, [modelRef, JSON.stringify({ modelRef, modelVersionId: versionId }), assetCode]);
 
-        const originalName = uploaded.originalname;
-        const fields = req.body || {};
-        const assetCode = String(fields.assetCode || req.query.assetCode || req.headers['x-asset-code'] || '').trim();
-        const siteCode = String(fields.siteCode || req.query.siteCode || req.headers['x-site-code'] || 'SITE-EAST-01').trim();
-        const vendorName = String(fields.vendorName || req.query.vendorName || req.headers['x-vendor-name'] || '').trim();
-        const modelType = String(fields.modelType || req.query.modelType || req.headers['x-model-type'] || '').trim();
-        const versionNote = String(fields.versionNote || req.query.versionNote || req.headers['x-version-note'] || '').trim();
+async function inTransaction(fn) {
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const result = await fn(client);
+        await client.query('COMMIT');
+        return result;
+    } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw err;
+    } finally {
+        client.release();
+    }
+}
+
+// 上传并替换：检查全部通过、文件落盘后，才在一个事务里登记版本 + 切换绑定。
+// 任何一步失败，资产仍指向原来的模型。
+app.post('/api/model-uploads', wrap(async (req, res) => {
+    try {
+        await handleModelUpload(req, res);
+    } catch (err) {
+        return res.status(err.status || 400).json({ error: err.code || 'upload_failed', message: err.message });
+    }
+    const uploaded = req.file;
+    if (!uploaded) return res.status(400).json({ error: 'file_required', message: '没有收到文件' });
+    const discard = (file) => fs.promises.unlink(file).catch(() => {});
+    let savedFile = null;
+    try {
+        const field = (name, header) => String(req.body?.[name] || req.query[name] || req.headers[header] || '').trim().slice(0, 200);
+        const originalName = decodeFilename(uploaded.originalname);
         const fileFormat = (originalName.split('.').pop() || '').toLowerCase();
+        const assetCode = field('assetCode', 'x-asset-code');
+        let siteCode = field('siteCode', 'x-site-code') || 'SITE-EAST-01';
+        if (assetCode) {
+            const asset = (await q('SELECT s.site_code FROM assets a JOIN sites s ON s.id = a.site_id WHERE a.asset_code = $1', [assetCode])).rows[0];
+            if (!asset) {
+                await discard(uploaded.path);
+                return res.status(404).json({ error: 'asset_not_found', message: `没有编码为 ${assetCode} 的站房或设备` });
+            }
+            siteCode = asset.site_code;
+        }
+        const check = await inspectModelFile(uploaded.path, fileFormat);
+        if (!check.ok) {
+            await discard(uploaded.path);
+            return res.status(415).json({ error: check.code, message: check.message });
+        }
 
+        const checksum = await sha256File(uploaded.path);
         const uploadId = genId('upload');
-        const { relativePath } = uploadStoragePath({ siteCode, assetCode: assetCode || 'unbound', uploadId, filename: originalName });
-
-        // 通过存储适配器持久化（本地 或 S3/MinIO）
-        const fileBuffer = fs.readFileSync(uploaded.path);
-        // fail-fast：扩展名为 glb/gltf 但载荷头不合法则拒绝，避免观众端加载必崩。
-        if (!isValidGltfPayload(fileBuffer, fileFormat)) {
-            try { fs.unlinkSync(uploaded.path); } catch { /* ignore */ }
-            return res.status(415).json({
-                error: 'invalid_gltf_payload',
-                message: '文件内容不是合法的 glTF/GLB。请用 Blender/IfcOpenShell 等工具导出标准 GLB 后重新上传（见 MODEL_UPLOAD_SOP.md）。',
-            });
-        }
-        const checksum = crypto.createHash('sha256').update(fileBuffer).digest('hex');
-        const saveResult = await saveUploadedModel({
-            uploadRoot: modelUploadRoot,
-            relativePath,
-            localFilePath: uploaded.path,
-            contentType: uploaded.mimetype,
+        // 落盘名固定为 model.<ext>：原始文件名可能是中文或含项目名称，不进公开 URL，只记在版本信息里
+        const { relativePath, targetFile } = uploadStoragePath({ siteCode, assetCode: assetCode || 'unbound', uploadId, filename: `model.${fileFormat}` });
+        const saved = await saveUploadedModel({
+            uploadRoot: modelUploadRoot, relativePath, localFilePath: uploaded.path, contentType: 'model/gltf-binary',
         });
-        const fileUri = saveResult.uri;
-        const status = 'CONVERTED'; // 直传即视为已就绪（历史状态名保留，语义=可被引用）
-        const modelRef = fileUri;
-        const versionLabel = `ready-${new Date().toISOString().slice(0, 10)}`;
+        if (saved.storage === 'local') savedFile = targetFile;
+        const actor = req.user?.username || req.user?.sub || null;
         const metadata = {
-            source: 'model-upload-api',
-            originalName,
-            uploadId,
-            siteCode,
-            vendorName: vendorName || null,
-            modelType: modelType || null,
-            versionNote: versionNote || null,
-            conversion: { required: false, message: 'GLB/glTF uploaded directly; runtime conversion intentionally removed.' },
+            source: 'model-upload-api', originalName, uploadId, siteCode, uploadedBy: actor,
+            vendorName: field('vendorName', 'x-vendor-name') || null,
+            modelType: field('modelType', 'x-model-type') || null,
+            versionNote: field('versionNote', 'x-version-note') || null,
         };
+        const version = await inTransaction(async (db) => {
+            // status 'CONVERTED' 为历史名称，语义 = 可直接引用
+            const row = (await db.query(`
+                INSERT INTO model_versions
+                    (id, asset_code, slot_ref, model_ref, file_uri, file_format, file_size_bytes, checksum_sha256, version_label, status, metadata)
+                VALUES ($1, NULLIF($2,''), NULLIF($2,''), $3, $3, $4, $5, $6, $7, 'CONVERTED', $8)
+                RETURNING *
+            `, [genId('model'), assetCode, saved.uri, fileFormat, uploaded.size, checksum,
+                `ready-${new Date().toISOString().slice(0, 10)}`, JSON.stringify(metadata)])).rows[0];
+            if (assetCode) await bindAssetModel(db, { assetCode, modelRef: saved.uri, versionId: row.id });
+            await db.query(`INSERT INTO audit_log (entity_type, entity_id, action, actor, detail) VALUES ('model_version', $1, 'UPLOAD', $2, $3)`,
+                [row.id, actor, JSON.stringify({ fileUri: saved.uri, assetCode, siteCode })]);
+            return row;
+        });
+        res.status(201).json({ modelVersion: { ...version, file_available: modelFileAvailable(saved.uri) } });
+    } catch (err) {
+        await discard(uploaded.path);
+        if (savedFile) await discard(savedFile);
+        throw err;
+    }
+}));
 
-        const inserted = (await q(`
-            INSERT INTO model_versions
-                (id, supplier_package_id, asset_code, slot_ref, model_ref, file_uri, file_format, file_size_bytes, checksum_sha256, version_label, status, metadata)
-            VALUES ($1,NULL,NULLIF($2,''),NULLIF($3,''),$4,$5,$6,$7,$8,$9,$10,$11)
-            RETURNING *
-        `, [
-            genId('model'),
-            assetCode,
-            assetCode,
-            modelRef,
-            fileUri,
-            fileFormat,
-            fileBuffer.length,
-            checksum,
-            versionLabel,
-            status,
-            JSON.stringify(metadata),
-        ])).rows[0];
+// 站房模型管理 (仅管理员)：每个能源站房的当前模型与可恢复的历史版本
+const STATION_ASSET_TYPES = ['ELECTRICAL_STATION', 'THERMAL_STATION', 'ENERGY_STATION'];
+app.get('/api/models/stations', wrap(async (req, res) => {
+    const siteCode = String(req.query.siteCode || '').trim();
+    const { rows: stations } = await q(`
+        SELECT a.asset_code, a.name, a.model_ref FROM assets a JOIN sites s ON s.id = a.site_id
+        WHERE a.asset_type = ANY($1) AND ($2 = '' OR s.site_code = $2)
+        ORDER BY array_position($1, a.asset_type), a.asset_code
+    `, [STATION_ASSET_TYPES, siteCode]);
+    const { rows: versions } = await q(`
+        SELECT id, asset_code, file_uri, model_ref, file_size_bytes, metadata, created_at
+        FROM model_versions WHERE asset_code = ANY($1) ORDER BY created_at DESC, id
+    `, [stations.map((s) => s.asset_code)]);
+    res.set('Cache-Control', 'no-store').json({
+        maxBytes: MODEL_UPLOAD_LIMIT,
+        items: stations.map((s) => ({
+            assetCode: s.asset_code,
+            name: s.name,
+            modelRef: s.model_ref,
+            available: modelFileAvailable(s.model_ref),
+            versions: versions
+                .filter((v) => v.asset_code === s.asset_code && modelFileAvailable(v.file_uri || v.model_ref))
+                .map((v) => ({
+                    id: v.id,
+                    ref: v.file_uri || v.model_ref,
+                    fileName: v.metadata?.originalName || '随系统部署的模型',
+                    size: Number(v.file_size_bytes) || null,
+                    uploadedBy: v.metadata?.uploadedBy || null,
+                    createdAt: v.created_at,
+                    current: (v.file_uri || v.model_ref) === s.model_ref,
+                })),
+        })),
+    });
+}));
 
-        if (assetCode && direct) {
-            await q(`
-                UPDATE assets
-                SET model_ref=$1,
-                    parameters = parameters || $2::jsonb,
-                    updated_at=NOW()
-                WHERE asset_code=$3
-            `, [fileUri, JSON.stringify({ slotBinding: { slotRef: assetCode, modelRef: fileUri, modelVersionId: inserted.id } }), assetCode]);
+// 恢复到某个历史版本；versionId 为空 = 撤下模型 (站房只显示数据)
+app.post('/api/models/activate', wrap(async (req, res) => {
+    const assetCode = String(req.body?.assetCode || '').trim();
+    const versionId = req.body?.versionId || null;
+    if (!assetCode) return badRequest(res, 'assetCode 不能为空');
+    let modelRef = null;
+    if (versionId) {
+        const v = (await q('SELECT file_uri, model_ref FROM model_versions WHERE id = $1 AND asset_code = $2', [versionId, assetCode])).rows[0];
+        if (!v) return res.status(404).json({ error: 'version_not_found', message: '该站房没有这个版本' });
+        modelRef = v.file_uri || v.model_ref;
+        if (!modelFileAvailable(modelRef)) return res.status(409).json({ error: 'file_missing', message: '该版本的文件已不存在，无法恢复' });
+    }
+    const updated = await inTransaction(async (db) => {
+        const { rowCount } = await bindAssetModel(db, { assetCode, modelRef, versionId });
+        if (rowCount) {
+            await db.query(`INSERT INTO audit_log (entity_type, entity_id, action, actor, detail) VALUES ('model_binding', $1, $2, $3, $4)`,
+                [assetCode, versionId ? 'RESTORE_MODEL' : 'REMOVE_MODEL', req.user?.username || req.user?.sub || null, JSON.stringify({ versionId, modelRef })]);
         }
-
-        await q(`
-            INSERT INTO audit_log (entity_type, entity_id, action, actor, detail)
-            VALUES ('model_version', $1, 'UPLOAD', $2, $3)
-        `, [inserted.id, req.user?.username || req.user?.sub || null, JSON.stringify({ fileUri, status, assetCode, siteCode })]);
-
-        res.status(201).json({ modelVersion: { ...inserted, file_available: modelFileAvailable(fileUri) } });
-    }));
+        return rowCount;
+    });
+    if (!updated) return res.status(404).json({ error: 'asset_not_found', message: '没有这个站房' });
+    res.json({ ok: true, assetCode, modelRef });
+}));
 
 // 批量模型绑定（UAIR 映射骨架）：把已上传/交付的 GLB 路径批量绑定到资产，
 // 供 3D 拾取、告警高亮、槽位绑定命中真实精模。body: { bindings: [{assetCode, modelRef}] }
@@ -3041,6 +3089,7 @@ app.get('/api/stations/:assetCode', wrap(async (req, res) => {
     res.json({
         mode: 'db-station',
         asset,
+        model: { ref: asset.model_ref, available: modelFileAvailable(asset.model_ref) },
         children,
         metrics,
         latest,

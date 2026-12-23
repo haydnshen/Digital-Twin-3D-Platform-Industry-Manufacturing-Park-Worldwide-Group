@@ -1,7 +1,6 @@
-// 数据与模型上传入口 (SPEC B4)。三类，各含确认按钮：
+// 台账与底图导入 (SPEC B4)。只影响当前浏览器里的场景，不写入后端；站房模型见 station-models.js
 //   ① 资产树 CSV/Excel —— 选文件→自动语义匹配预览；确认→回调生成白模(onAssetTree)
 //   ② CAD 平面图 —— 图片确认→作为地面底图(onCadImage)
-//   ③ 三维模型 —— 确认→提交转换登记(onModel，本阶段仅登记)
 
 const FIELD_ALIASES = {
   site_code: ['site_code', 'sitecode', '基地', '基地编码', '站点', 'site'],
@@ -40,16 +39,9 @@ export const UPLOAD_HTML = `
     <input type="file" id="up-cad" accept=".dxf,.dwg,.pdf,.png,.jpg,.jpeg,.svg" />
     <button class="primary-btn" type="button" id="confirm-cad">确认作为地面底图</button>
     <div class="status" id="st-cad">图片(PNG/JPG/SVG)可直接作为地面底图；DXF/DWG/PDF 需后端转换</div>
-  </div>
-  <div class="upload-cat">
-    <h4>③ 三维模型（BIM/Revit/通用，槽位绑定替换）</h4>
-    <input type="text" id="up-slot" placeholder="目标槽位 assetCode（可留空按文件名约定）" />
-    <input type="file" id="up-model" accept=".ifc,.rvt,.step,.stp,.glb,.gltf,.obj,.stl,.sldprt,.sldasm" />
-    <button class="primary-btn" type="button" id="confirm-model">确认提交转换</button>
-    <div class="status" id="st-model">IFC/Revit/STEP/glTF → 轻量化 → 单位朝向归一化 → 槽位绑定替换</div>
   </div>`;
 
-export function initUploadEntry(modal, { onAssetTree, onCadImage, onModel } = {}) {
+export function initUploadEntry(modal, { onAssetTree, onCadImage } = {}) {
   // ① 资产树
   const assetsInput = modal.querySelector('#up-assets');
   const stAssets = modal.querySelector('#st-assets');
@@ -96,29 +88,5 @@ export function initUploadEntry(modal, { onAssetTree, onCadImage, onModel } = {}
     stCad.innerHTML = ok
       ? `✅ <b>${f.name}</b> 已作为地面底图叠加到场景。`
       : `已接收 <b>${f.name}</b>。DXF/DWG/PDF 暂需后端转换为底图/轮廓，图片格式可直接叠加。`;
-  });
-
-  // ③ 三维模型
-  const modelInput = modal.querySelector('#up-model');
-  const slotInput = modal.querySelector('#up-slot');
-  const stModel = modal.querySelector('#st-model');
-  modal.querySelector('#confirm-model').addEventListener('click', async () => {
-    const f = modelInput.files?.[0];
-    if (!f) { stModel.textContent = '请先选择模型文件'; return; }
-    const ext = (f.name.split('.').pop() || '').toUpperCase();
-    const slot = slotInput.value.trim() || '(按文件名约定)';
-    if (/SLDPRT|SLDASM/.test(ext)) { stModel.innerHTML = `<b>${f.name}</b>：SolidWorks 原生格式不可直接解析，请先导出 STEP/glTF。`; return; }
-    stModel.innerHTML = `正在上传 <b>${f.name}</b>...`;
-    try {
-      const result = onModel ? await onModel(f, slotInput.value.trim()) : null;
-      const mv = result?.modelVersion;
-      const status = mv?.status || 'SUBMITTED';
-      const ref = mv?.file_uri || mv?.model_ref || '--';
-      stModel.innerHTML = status === 'CONVERTED'
-        ? `✅ 已上传并可直接引用：<b>${f.name}</b> → 目标槽位 <b>${slot}</b><br><small>${ref}</small>`
-        : `✅ 已上传并进入转换队列：<b>${f.name}</b>（${ext}）→ 目标槽位 <b>${slot}</b><br><small>状态：${status} · 转换服务接入后自动生成轻量化模型</small>`;
-    } catch (err) {
-      stModel.innerHTML = `❌ 模型上传失败：${err.message}`;
-    }
   });
 }

@@ -17,6 +17,7 @@ jobs:
       - run: node --check backend/server.js
       - run: node --check backend/lib/batch-ingestor.js
       - run: node --check backend/lib/storage-adapter.js
+      - run: node --check backend/lib/model-file.js
       - run: node --check backend/lib/plant.js
       - run: node --check backend/lib/plant-sync.js
       - run: node --check backend/lib/telemetry-policy.js
@@ -99,6 +100,17 @@ jobs:
           cd backend
           npm ci
           EXPECT_DEMO_MODE=1 npm test
+
+      # 公开演示站的真实形态：重启后端 + 访客免登录，验证上传的站房模型不丢且可见
+      - name: 重启为访客模式并复测
+        run: |
+          sed -i 's/^PUBLIC_DEMO_GETS=.*/PUBLIC_DEMO_GETS=1/' .env
+          docker compose up -d backend
+          for i in $(seq 1 60); do
+            curl -fsS http://localhost:3000/healthz >/dev/null 2>&1 && break
+            sleep 3
+          done
+          cd backend && npm run test:guest
 
       - name: 打印后端日志（失败排查）
         if: failure()

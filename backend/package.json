@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "test": "node --test tests/smoke.test.js tests/live.test.js",
+    "test": "node --test tests/smoke.test.js tests/live.test.js && node --test tests/models.test.js",
+    "test:guest": "node --test tests/live.test.js tests/guest.test.js",
     "test:runner": "node backend/tests/run-tests.js"
   },
   "dependencies": {

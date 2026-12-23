@@ -75,6 +75,8 @@ web/public/*
 !web/public/fixtures/*.geojson
 !web/public/fonts/
 !web/public/fonts/*.woff2
+!web/public/posters/
+!web/public/posters/*.webp
 !web/public/vendor/
 !web/public/vendor/**
 src/assets/

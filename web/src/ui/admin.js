@@ -1,30 +1,38 @@
-// 管理员工具(仅 ADMIN / SUPER_ADMIN 登录后按需加载)：上传模型、槽位审查、厂家接入、部署检查。
+// 管理员工具(仅 ADMIN / SUPER_ADMIN 登录后按需加载)：站房模型、台账导入、槽位审查、厂家接入、部署检查。
 import {
   fetchAssets, fetchModelVersions, fetchReadiness, fetchSupplierPackages, saveAssetSlotBinding,
-  saveSupplierPackage, updateSupplierPackageStatus, uploadModelFile,
+  saveSupplierPackage, updateSupplierPackageStatus,
 } from '../data/data-client.js';
 import { esc } from '../data/format.js';
 import { openModal } from './modal.js';
 import { UPLOAD_HTML, initUploadEntry } from './upload.js';
+import { showToast } from './toast.js';
 
 const empty = (text) => `<p class="note">${esc(text)}</p>`;
 
 export function initAdmin({ section, site, hooks }) {
   const grid = section.querySelector('.tools-grid');
-  grid.innerHTML = '<button type="button" data-admin="upload">上传模型</button><button type="button" data-admin="slots">槽位审查</button><button type="button" data-admin="supplier">厂家接入</button><button type="button" data-admin="ready">部署检查</button>';
+  grid.innerHTML = '<button type="button" class="lead" data-admin="models">站房模型（上传 / 替换）</button><button type="button" data-admin="upload">台账与底图</button><button type="button" data-admin="slots">槽位审查</button><button type="button" data-admin="supplier">厂家接入</button><button type="button" data-admin="ready">部署检查</button>';
   section.hidden = false;
-  const actions = { upload: openUpload, slots: openSlots, supplier: openSupplier, ready: openReadiness };
+  const actions = { models: openModels, upload: openUpload, slots: openSlots, supplier: openSupplier, ready: openReadiness };
   grid.addEventListener('click', (e) => {
     const b = e.target.closest('[data-admin]');
     if (b) actions[b.dataset.admin]();
   });
 
+  async function openModels() {
+    try {
+      (await import('./station-models.js')).openStationModels({ site });
+    } catch {
+      showToast('页面加载失败，请检查网络后重试');
+    }
+  }
+
   function openUpload() {
-    const modal = openModal({ title: '数据与模型上传', html: UPLOAD_HTML, wide: true });
+    const modal = openModal({ title: '台账与底图', html: UPLOAD_HTML, wide: true });
     initUploadEntry(modal.body, {
       onAssetTree: hooks.applyAssetTree,
       onCadImage: hooks.applyCadImage,
-      onModel: (file, assetCode) => uploadModelFile(file, { siteCode: site.code, assetCode, modelType: 'runtime-model', vendorName: 'local-upload', versionNote: 'uploaded from frontend model modal' }),
     });
   }
 
