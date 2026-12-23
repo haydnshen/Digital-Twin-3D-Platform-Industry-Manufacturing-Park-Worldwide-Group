@@ -499,60 +499,86 @@ async function emqxLogin() {
     return null;
 }
 
-async function ensureMqttUsers() {
+async function ensureMqttUsers({ syncPasswordOnConflict = false } = {}) {
     const base = process.env.EMQX_API;
     const dashPw = process.env.EMQX_DASHBOARD_PASSWORD;
     if (!base || !dashPw || !process.env.MQTT_PASSWORD) {
         console.warn('[MQTT] 未配置 EMQX_API/凭证，跳过 MQTT 用户初始化 (EMQX 可能仍匿名)');
-        return;
+        return true;
     }
-    const token = await emqxLogin();
-    if (!token) return;
-    const authId = 'password_based:built_in_database';
-    const users = [
-        // backend_ingestor 不再 superuser，权限由 emqx/acl.conf 限制
-        { user_id: process.env.MQTT_USERNAME || 'backend_ingestor', password: process.env.MQTT_PASSWORD, is_superuser: false },
-        { user_id: 'backend_cmd_publisher', password: process.env.MQTT_PASSWORD, is_superuser: false },
-    ];
-    if (process.env.DEVICE_DEMO_PASSWORD) {
-        users.push({ user_id: 'air_compressor_02', password: process.env.DEVICE_DEMO_PASSWORD, is_superuser: false });
-    }
-    for (const u of users) {
-        const r = await fetch(`${base}/authentication/${authId}/users`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-            body: JSON.stringify(u),
-        });
-        if (r.status === 201) console.log(`[MQTT] 已创建 MQTT 用户 ${u.user_id}`);
-        else if (r.status === 409) console.log(`[MQTT] MQTT 用户已存在 ${u.user_id}`);
-        else console.warn(`[MQTT] 创建用户 ${u.user_id} 返回 ${r.status}: ${await r.text()}`);
-    }
-
-    // 演示设备 air_compressor_02 需要发布权限：写入 built_in_database 授权规则
-    // （动态设备的同类授权在 ensureDeviceMqttUser 中完成；这里让 README 的
-    //  mosquitto_pub 演示账号在首次启动后即可直接发布，不再需要先“收到一条消息”）
-    if (process.env.DEVICE_DEMO_PASSWORD) {
-        try {
-            const ruleRes = await fetch(`${base}/authorization/sources/built_in_database/rules/users`, {
+    try {
+        const token = await emqxLogin();
+        if (!token) return false;
+        const authId = 'password_based:built_in_database';
+        const users = [
+            // backend_ingestor 不再 superuser，权限由 emqx/acl.conf 限制
+            { user_id: process.env.MQTT_USERNAME || 'backend_ingestor', password: process.env.MQTT_PASSWORD, is_superuser: false },
+            { user_id: 'backend_cmd_publisher', password: process.env.MQTT_PASSWORD, is_superuser: false },
+        ];
+        if (process.env.DEVICE_DEMO_PASSWORD) {
+            users.push({ user_id: 'air_compressor_02', password: process.env.DEVICE_DEMO_PASSWORD, is_superuser: false });
+        }
+        let ok = true;
+        for (const u of users) {
+            const r = await fetch(`${base}/authentication/${authId}/users`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-                body: JSON.stringify([{
-                    username: 'air_compressor_02',
-                    rules: [
-                        { topic: 'factory/zoneB/compressor2/telemetry', permission: 'allow', action: 'publish', qos: [0, 1, 2], retain: 'all' },
-                        { topic: 'factory/+/+/telemetry', permission: 'allow', action: 'publish', qos: [0, 1, 2], retain: 'all' },
-                        { topic: 'factory/+/+/+/+/telemetry', permission: 'allow', action: 'publish', qos: [0, 1, 2], retain: 'all' },
-                    ],
-                }]),
+                body: JSON.stringify(u),
             });
-            if (ruleRes.status === 204 || ruleRes.status === 201) {
-                console.log('[MQTT] 已授权演示设备 air_compressor_02 发布遥测');
+            if (r.status === 201) {
+                console.log(`[MQTT] 已创建 MQTT 用户 ${u.user_id}`);
+            } else if (r.status === 409) {
+                if (syncPasswordOnConflict) {
+                    const upd = await fetch(`${base}/authentication/${authId}/users/${encodeURIComponent(u.user_id)}`, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                        body: JSON.stringify({ password: u.password, is_superuser: false }),
+                    });
+                    if (upd.ok) {
+                        console.log(`[MQTT] 已同步 MQTT 用户密码 ${u.user_id}`);
+                    } else {
+                        ok = false;
+                        console.warn(`[MQTT] 同步用户密码 ${u.user_id} 返回 ${upd.status}: ${await upd.text()}`);
+                    }
+                } else {
+                    console.log(`[MQTT] MQTT 用户已存在 ${u.user_id}`);
+                }
             } else {
-                console.warn(`[MQTT] 授权演示设备 air_compressor_02 返回 ${ruleRes.status}: ${await ruleRes.text()}`);
+                ok = false;
+                console.warn(`[MQTT] 创建用户 ${u.user_id} 返回 ${r.status}: ${await r.text()}`);
             }
-        } catch (e) {
-            console.warn('[MQTT] 授权演示设备失败:', e.message);
         }
+
+        // 演示设备 air_compressor_02 需要发布权限：写入 built_in_database 授权规则
+        // （动态设备的同类授权在 ensureDeviceMqttUser 中完成；这里让 README 的
+        //  mosquitto_pub 演示账号在首次启动后即可直接发布，不再需要先“收到一条消息”）
+        if (process.env.DEVICE_DEMO_PASSWORD) {
+            try {
+                const ruleRes = await fetch(`${base}/authorization/sources/built_in_database/rules/users`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                    body: JSON.stringify([{
+                        username: 'air_compressor_02',
+                        rules: [
+                            { topic: 'factory/zoneB/compressor2/telemetry', permission: 'allow', action: 'publish', qos: [0, 1, 2], retain: 'all' },
+                            { topic: 'factory/+/+/telemetry', permission: 'allow', action: 'publish', qos: [0, 1, 2], retain: 'all' },
+                            { topic: 'factory/+/+/+/+/telemetry', permission: 'allow', action: 'publish', qos: [0, 1, 2], retain: 'all' },
+                        ],
+                    }]),
+                });
+                if (ruleRes.status === 204 || ruleRes.status === 201) {
+                    console.log('[MQTT] 已授权演示设备 air_compressor_02 发布遥测');
+                } else {
+                    console.warn(`[MQTT] 授权演示设备 air_compressor_02 返回 ${ruleRes.status}: ${await ruleRes.text()}`);
+                }
+            } catch (e) {
+                console.warn('[MQTT] 授权演示设备失败:', e.message);
+            }
+        }
+        return ok;
+    } catch (err) {
+        console.error('[MQTT] ensureMqttUsers 失败:', err.message);
+        return false;
     }
 }
 
@@ -602,7 +628,7 @@ async function ensureDeviceMqttUser(deviceId) {
 }
 
 // ==========================================================================
-// MQTT 采集入库
+// MQTT 采集入库（延迟到 start() 完成 EMQX 用户初始化后再连接，并支持自愈重连）
 // ==========================================================================
 const mqttUrl = process.env.MQTT_URL || 'mqtt://emqx:1883';
 const mqttTopic = process.env.MQTT_TOPIC || 'factory/+/+/telemetry';
@@ -610,22 +636,84 @@ const useSharedSub = process.env.MQTT_USE_SHARED_SUBSCRIPTION === 'true' || proc
 const clientId = `backend_ingestor_${Math.random().toString(16).slice(2, 10)}`;
 const subscribeTopic = useSharedSub ? `$share/ingest/${mqttTopic.replace(/^\$share\/[^/]+\//, '')}` : mqttTopic;
 
-const mqttClient = mqtt.connect(mqttUrl, {
-    clientId, clean: true, connectTimeout: 4000, reconnectPeriod: 5000,
-    username: process.env.MQTT_USERNAME || undefined,
-    password: process.env.MQTT_PASSWORD || undefined,
-});
+let mqttClient = null;
+let isShuttingDown = false;
+let mqttFallbackReconnectTimer = null;
+let mqttReprovisioning = false;
+let lastMqttReprovisionAt = 0;
 
-mqttClient.on('connect', () => {
-    console.log(`[MQTT] Connected to ${mqttUrl}`);
-    mqttClient.subscribe(subscribeTopic, (err) => {
-        if (err) console.error('[MQTT] Subscribe error:', err);
-        else console.log(`[MQTT] Subscribed to ${subscribeTopic} (shared=${useSharedSub})`);
+function clearMqttFallbackTimer() {
+    if (mqttFallbackReconnectTimer) {
+        clearTimeout(mqttFallbackReconnectTimer);
+        mqttFallbackReconnectTimer = null;
+    }
+}
+
+function scheduleMqttReprovision() {
+    if (isShuttingDown || mqttReprovisioning) return;
+    if (Date.now() - lastMqttReprovisionAt < 10_000) return;
+    mqttReprovisioning = true;
+    lastMqttReprovisionAt = Date.now();
+    ensureMqttUsers({ syncPasswordOnConflict: true })
+        .catch(() => { /* ensureMqttUsers already logs */ })
+        .finally(() => {
+            mqttReprovisioning = false;
+        });
+}
+
+function connectMqtt() {
+    clearMqttFallbackTimer();
+    if (mqttClient) {
+        mqttClient.removeAllListeners();
+        mqttClient.end(true);
+    }
+    const client = mqtt.connect(mqttUrl, {
+        clientId,
+        clean: true,
+        connectTimeout: 4000,
+        reconnectPeriod: 5000,
+        reconnectOnConnackError: true,
+        username: process.env.MQTT_USERNAME || undefined,
+        password: process.env.MQTT_PASSWORD || undefined,
     });
-});
-mqttClient.on('reconnect', () => console.log('[MQTT] Reconnecting...'));
-mqttClient.on('error', (err) => console.error('[MQTT] Error:', err.message));
-mqttClient.on('close', () => console.log('[MQTT] Connection closed'));
+    mqttClient = client;
+
+    client.on('connect', () => {
+        clearMqttFallbackTimer();
+        console.log(`[MQTT] Connected to ${mqttUrl}`);
+        client.subscribe(subscribeTopic, (err) => {
+            if (err) console.error('[MQTT] Subscribe error:', err);
+            else console.log(`[MQTT] Subscribed to ${subscribeTopic} (shared=${useSharedSub})`);
+        });
+    });
+    client.on('reconnect', () => {
+        clearMqttFallbackTimer();
+        console.log('[MQTT] Reconnecting...');
+    });
+    client.on('error', (err) => {
+        console.error('[MQTT] Error:', err.message);
+        if (err && (err.code === 4 || err.code === 5 || /Not authorized|Bad username or password/i.test(err.message || ''))) {
+            scheduleMqttReprovision();
+        }
+    });
+    client.on('close', () => {
+        console.log('[MQTT] Connection closed');
+        if (!isShuttingDown && mqttClient === client && !mqttFallbackReconnectTimer) {
+            mqttFallbackReconnectTimer = setTimeout(() => {
+                mqttFallbackReconnectTimer = null;
+                if (!isShuttingDown && mqttClient === client && !client.connected && !client.reconnecting) {
+                    console.log('[MQTT] Watchdog rebuilding MQTT client after closed state...');
+                    connectMqtt();
+                }
+            }, 6000);
+            if (typeof mqttFallbackReconnectTimer.unref === 'function') {
+                mqttFallbackReconnectTimer.unref();
+            }
+        }
+    });
+    client.on('message', handleMqttMessage);
+    return client;
+}
 
 // ── WebSocket 遥测广播：前端经后端取实时(不直连 EMQX，避免暴露 MQTT 凭证) ──
 const httpServer = http.createServer(app);
@@ -677,7 +765,7 @@ wss.on('connection', (ws) => {
     ws.send(JSON.stringify({ type: 'connected', broadcastAll: wsBroadcastAll }));
 });
 
-mqttClient.on('message', async (topic, message) => {
+async function handleMqttMessage(topic, message) {
     let payload;
     try {
         payload = JSON.parse(message.toString());
@@ -732,7 +820,7 @@ mqttClient.on('message', async (topic, message) => {
     }
     batchIngestor.add(telemetryRows);
     batchIngestor.addAlarmEval(alarmEvals);
-});
+}
 
 // 异步确保设备资产存在（与批量摄入解耦）
 async function ensureDeviceAssetAsync(assetCode) {
@@ -759,7 +847,7 @@ async function ensureDeviceAsset(client, assetCode) {
 app.get('/healthz', wrap(async (req, res) => {
     let db = 'ok';
     try { await q('SELECT 1'); } catch { db = 'error'; }
-    const mqttStatus = mqttClient.connected ? 'ok' : 'disconnected';
+    const mqttStatus = mqttClient?.connected ? 'ok' : 'disconnected';
     const healthy = db === 'ok' && mqttStatus === 'ok';
     res.status(healthy ? 200 : 503).json({ status: healthy ? 'healthy' : 'unhealthy', db, mqtt: mqttStatus });
 }));
@@ -785,7 +873,7 @@ app.get('/metrics', wrap(async (req, res) => {
         const { rows: [al] } = await q("SELECT COUNT(*)::int AS n FROM alarm_events WHERE status <> 'CLOSED'");
         openAlarms = al?.n || 0;
     } catch { /* ignore */ }
-    const mqttStatus = mqttClient.connected ? 1 : 0;
+    const mqttStatus = mqttClient?.connected ? 1 : 0;
     const readinessChecks = {
         database: dbOk,
         mqtt: mqttStatus,
@@ -3732,16 +3820,27 @@ app.get('*', (req, res) => res.sendFile(path.join(webDist, 'index.html')));
 // 启动与优雅退出
 // ==========================================================================
 async function start() {
-    try {
-        await q('SELECT 1');
-        console.log('[DB] Connected successfully.');
-    } catch (err) {
-        console.error('[DB] Connection failed:', err.message);
-        process.exit(1);
+    for (let attempt = 1; attempt <= 10; attempt++) {
+        try {
+            await q('SELECT 1');
+            console.log('[DB] Connected successfully.');
+            break;
+        } catch (err) {
+            if (attempt === 10) {
+                console.error('[DB] Connection failed:', err.message);
+                process.exit(1);
+            }
+            console.warn(`[DB] Connection attempt ${attempt}/10 failed: ${err.message}, retrying in 2s...`);
+            await new Promise((res) => setTimeout(res, 2000));
+        }
     }
     await applySchema();
     await seedUsers();
-    await ensureMqttUsers();
+    const mqttUsersOk = await ensureMqttUsers();
+    if (!mqttUsersOk) {
+        console.warn('[MQTT] 初始化 MQTT 用户未完全成功，将在重连期间自动重试并同步凭证');
+    }
+    connectMqtt();
     await refreshThresholdCache();
     setInterval(refreshThresholdCache, 60_000).unref();
     httpServer.listen(PORT, () => {
@@ -3753,7 +3852,9 @@ start();
 
 async function shutdown() {
     console.log('\n[Server] Shutting down gracefully...');
-    mqttClient.end(true);
+    isShuttingDown = true;
+    clearMqttFallbackTimer();
+    if (mqttClient) mqttClient.end(true);
     await batchIngestor.close();
     pool.end(() => {
         console.log('[Server] Closed DB pool, MQTT and batch ingestor. Exiting.');
