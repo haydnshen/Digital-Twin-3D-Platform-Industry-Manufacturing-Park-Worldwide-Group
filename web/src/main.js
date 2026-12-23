@@ -246,7 +246,11 @@ export async function start({ params, siteCode, buildings, roads, progress, fail
     const trail = crumbsOf(site, state, campus.meta);
     const nav = $('crumbs');
     nav.innerHTML = trail.map((c, i) => `<button type="button" data-crumb="${i}"${i === trail.length - 1 ? ' aria-current="page"' : ''}>${esc(c.label)}</button>`).join('<i>›</i>');
-    nav.scrollLeft = nav.scrollWidth;
+    // 末级始终可见；字体晚到会改变宽度，加载完再对齐一次
+    const toEnd = () => { nav.scrollLeft = nav.scrollWidth; };
+    toEnd();
+    requestAnimationFrame(toEnd);
+    document.fonts?.ready.then(toEnd);
     $('nav-up').hidden = state.level === 'site';
   }
   $('crumbs').addEventListener('click', (e) => {
