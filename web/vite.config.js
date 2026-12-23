@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite';
 import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 
 // 路线A 前端工程配置。
@@ -51,18 +52,23 @@ export default defineConfig({
   optimizeDeps: {
     // 留默认发现，避免误伤 three 的 webgpu/tsl 子路径导入；
     // 只把已知重依赖固定进预构建，减少首次扫描生成 deps_temp 的次数。
-    include: ['three', 'leaflet', 'stats-gl', 'lil-gui'],
+    include: ['three/webgpu', 'leaflet'],
   },
+  // 官方 addons 里写的是 from 'three'：统一指到 WebGPU 构建，避免首屏再带一份旧版 WebGLRenderer
+  resolve: { alias: [{ find: /^three$/, replacement: 'three/webgpu' }] },
   build: {
     target: 'esnext',
     outDir: 'dist',
     rollupOptions: {
+      input: {
+        index: fileURLToPath(new URL('./index.html', import.meta.url)),
+        cockpit: fileURLToPath(new URL('./cockpit.html', import.meta.url)),
+      },
       output: {
         manualChunks(id) {
           if (!id.includes('node_modules')) return undefined;
           if (id.includes('/three/')) return 'three';
           if (id.includes('/leaflet/')) return 'leaflet';
-          if (id.includes('/stats-gl/')) return 'stats';
           return 'vendor';
         },
       },

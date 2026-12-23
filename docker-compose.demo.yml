@@ -49,11 +49,14 @@ services:
       - emqxdata:/opt/emqx/data
       - emqxlog:/opt/emqx/log
       - ./emqx/acl.conf:/opt/emqx/etc/acl.conf:ro
+    # 不用 `emqx ctl status`：它每次启动一个 Erlang VM，在 0.5 CPU 限额下要 5s 以上，超过健康检查超时。
+    # 改为直接请求 Dashboard 的 /status (免鉴权)，应用运行时返回 "emqx is running"。
     healthcheck:
-      test: ["CMD", "emqx", "ctl", "status"]
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/18083 && printf 'GET /status HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q 'emqx is running' <&3"]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 6
+      start_period: 40s
     restart: unless-stopped
     networks:
       - iiot_net
@@ -116,12 +119,17 @@ services:
       - JWT_SECRET=${JWT_SECRET}
       - JWT_EXPIRES=${JWT_EXPIRES:-12h}
       - SEED_PASSWORD=${SEED_PASSWORD}
-      # 显式开启“公网只读演示模式”：免登录仅限 GET 只读数据 + WS 实时广播，写操作仍锁死 JWT/RBAC
+      # 显式开启“公网只读演示模式”：打开链接即访客，免登录仅限 GET 只读数据，写操作仍锁死 JWT/RBAC
       - ALLOW_PUBLIC_DEMO_IN_PROD=1
       - ALLOW_PUBLIC_REGISTER=${ALLOW_PUBLIC_REGISTER:-0}
       - PUBLIC_DEMO_GETS=1
       - DEMO_PUBLIC_SLOT_BINDING=0
-      - WS_BROADCAST_ALL=1
+      # 前端改为轮询 /api/live/snapshot，不再向每个客户端广播全部遥测
+      - WS_BROADCAST_ALL=0
+      # 园区模型：启动时幂等同步资产树/测点阈值；落库节流与时序保留 (实时缓存和告警仍逐条处理)
+      - DEMO_PLANT_SYNC=1
+      - TELEMETRY_PERSIST_MS=${TELEMETRY_PERSIST_MS:-60000}
+      - TELEMETRY_RETENTION_HOURS=${TELEMETRY_RETENTION_HOURS:-72}
       - RATE_LIMIT_WINDOW_MS=${RATE_LIMIT_WINDOW_MS:-60000}
       - RATE_LIMIT_MAX=${RATE_LIMIT_MAX:-180}
       - AUTH_RATE_LIMIT_WINDOW_MS=${AUTH_RATE_LIMIT_WINDOW_MS:-900000}
@@ -164,7 +172,7 @@ services:
     networks:
       - iiot_net
 
-  # 常驻 MQTT 遥测模拟器：复用后端镜像，零额外构建成本，持续为演示大屏注入实时跳动数据
+  # 常驻 MQTT 遥测模拟器：复用后端镜像 (含 /app/plant-model.mjs)，按园区模型每 10 秒发布一拍
   simulator:
     image: ${BACKEND_IMAGE:-iiot-backend:local}
     container_name: iiot_simulator

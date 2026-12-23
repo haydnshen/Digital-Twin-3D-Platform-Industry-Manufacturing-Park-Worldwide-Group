@@ -215,6 +215,9 @@ async function provisionDeviceComm(client, asset, logger = console) {
 }
 
 
+// 单条 INSERT 的行数上限 (PG 参数上限 65535，每行 7 个参数)
+const INSERT_CHUNK = 1000;
+
 class BatchIngestor {
     constructor(pool, options = {}) {
         this.pool = pool;
@@ -225,6 +228,7 @@ class BatchIngestor {
         this.metrics = { inserted: 0, flushed: 0, errors: 0, lastFlushAt: null };
         this.timer = null;
         this.closed = false;
+        this.flushing = null; // 同一时刻只跑一个 flush：突发消息自然合并成大批次
         this.scheduleFlush();
     }
 
@@ -262,26 +266,48 @@ class BatchIngestor {
         }
     }
 
-    async flush() {
-        if (this.closed) return;
+    flush() {
+        if (this.flushing) return this.flushing;
         clearTimeout(this.timer);
+        if (!this.telemetryBuffer.length && !this.alarmEvalBuffer.length) {
+            this.scheduleFlush();
+            return Promise.resolve();
+        }
+        this.flushing = this.writeBatch()
+            .catch((err) => {
+                this.metrics.errors += 1;
+                console.error('[BatchIngestor] flush error:', err.message);
+            })
+            .finally(() => {
+                this.flushing = null;
+                this.scheduleFlush();
+            });
+        return this.flushing;
+    }
+
+    async writeBatch() {
         const tRows = this.telemetryBuffer.splice(0);
         const aRows = this.alarmEvalBuffer.splice(0);
-        if (!tRows.length && !aRows.length) {
-            this.scheduleFlush();
-            return;
-        }
 
         const client = await this.pool.connect();
         try {
             await client.query('BEGIN');
 
-            if (tRows.length) {
+            // 外键要求资产先存在：同一事务内补建缺失的资产
+            let committed = null;
+            if (this.ensureAssets) {
+                const codes = new Set();
+                for (const r of tRows) codes.add(r.assetCode);
+                for (const a of aRows) codes.add(a.assetCode);
+                committed = await this.ensureAssets(client, [...codes]);
+            }
+
+            for (let off = 0; off < tRows.length; off += INSERT_CHUNK) {
                 // 构建参数化批量 INSERT
                 const values = [];
                 const params = [];
                 let idx = 1;
-                for (const r of tRows) {
+                for (const r of tRows.slice(off, off + INSERT_CHUNK)) {
                     values.push(`($${idx},$${idx + 1},$${idx + 2},$${idx + 3},$${idx + 4},$${idx + 5},$${idx + 6})`);
                     params.push(
                         r.assetCode,
@@ -301,8 +327,7 @@ class BatchIngestor {
                 `, params);
             }
 
-            // 告警判定：去重后逐个判定（阈值判定逻辑复杂，暂不适合完全批量）
-            // 按 (assetCode, metricName) 去重，保留最新值
+            // 告警判定：按 (assetCode, metricName) 去重保留最新值，整批交给判定器
             const latestByMetric = new Map();
             for (const a of aRows) {
                 const key = `${a.assetCode}::${a.metricName}`;
@@ -310,27 +335,31 @@ class BatchIngestor {
                 if (!prev || new Date(a.ts) > new Date(prev.ts)) latestByMetric.set(key, a);
             }
             if (this.evaluateAlarms && latestByMetric.size) {
-                for (const a of latestByMetric.values()) {
-                    await this.evaluateAlarms(client, a.assetCode, a.metricName, a.metricValue);
-                }
+                await this.evaluateAlarms(client, [...latestByMetric.values()]);
             }
 
             await client.query('COMMIT');
+            committed?.();
             this.metrics.inserted += tRows.length;
             this.metrics.flushed += 1;
             this.metrics.lastFlushAt = new Date().toISOString();
         } catch (err) {
-            await client.query('ROLLBACK');
-            this.metrics.errors += 1;
-            console.error('[BatchIngestor] flush error:', err.message);
+            await client.query('ROLLBACK').catch(() => {}); // 连接已断时 ROLLBACK 也会失败，保留原始错误
+            this.onError?.(err);
+            throw err;
         } finally {
             client.release();
-            this.scheduleFlush();
         }
     }
 
     setAlarmEvaluator(fn) {
         this.evaluateAlarms = fn;
+    }
+
+    // fn(client, assetCodes) => 事务提交后回调
+    setAssetEnsurer(fn, onError) {
+        this.ensureAssets = fn;
+        this.onError = onError;
     }
 
     getMetrics() {
@@ -340,7 +369,9 @@ class BatchIngestor {
     async close() {
         this.closed = true;
         clearTimeout(this.timer);
+        await this.flushing;
         await this.flush();
+        clearTimeout(this.timer);
     }
 }
 

@@ -24,7 +24,7 @@
  *
  * Author: 工业数字孪生架构 (twin_oop_slicer.py 流水线部署)
  */
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { createClayMaterial } from '../materials/clayMaterial.js';
 import { createXrayMaterial } from '../materials/xrayMaterial.js';
 import { TOPIC_LAYER_DEFS } from '../data/topic-layer-data.js';

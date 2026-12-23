@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { MeshStandardNodeMaterial } from 'three/webgpu';
 import { FactoryCoreSchema, TYPE_COLOR, TYPE_LIST } from '../data/schema.js';
 

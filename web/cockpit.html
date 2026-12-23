@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#070c14" />
+  <title>三维鸟瞰 · 数字孪生能源驾驶舱</title>
+  <link rel="icon" href="data:," />
+  <!-- 首屏样式内联：主程序与三维引擎下载前就要有画面 -->
+  <style>
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #070c14; color: #e6edf6;
+      font-family: "InterVariable", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; }
+    #boot { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: flex-end; justify-content: center; background: #070c14; transition: opacity .45s ease; }
+    #boot[hidden] { display: none; }
+    #boot.gone { opacity: 0; pointer-events: none; }
+    .boot-poster { position: absolute; inset: 0; background: center / cover no-repeat; }
+    .boot-card { position: relative; width: min(360px, calc(100% - 40px)); margin-bottom: max(8vh, 32px); padding: 16px 18px; border-radius: 12px;
+      background: rgba(8, 14, 24, .88); border: 1px solid rgba(140, 200, 255, .2); }
+    .boot-title { display: block; font-size: 15px; margin-bottom: 10px; }
+    .boot-bar { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .12); overflow: hidden; }
+    .boot-bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #22b8cf, #7ce7f2); transition: width .2s linear; }
+    .boot-text { display: flex; justify-content: space-between; gap: 8px; margin-top: 8px; font-size: 12px; color: #9fb2c8; }
+    .boot-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 8px; }
+    .boot-actions a, .boot-actions button { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 16px; border-radius: 8px;
+      font: inherit; font-size: 13px; text-decoration: none; color: #bfeff6; background: transparent; border: 1px solid rgba(124, 231, 242, .35); cursor: pointer; }
+    .boot-actions button { background: #7ce7f2; color: #04222a; font-weight: 700; }
+    .boot-actions [hidden] { display: none; }
+    #boot.failed .boot-bar { display: none; }
+    #boot.failed .boot-title { color: #ff9d9d; }
+    html.poster #boot .boot-card { display: none; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <canvas id="gfx" aria-label="园区三维场景"></canvas>
+    <div id="labels"></div>
+    <div id="fade"></div>
+
+    <header id="topbar">
+      <div class="brand"><span class="brand-dot"></span><div><strong>数字孪生能源驾驶舱</strong><small id="brand-site"></small></div></div>
+      <button type="button" id="nav-up" class="tb-btn" aria-label="返回上一级" title="返回上一级 (Esc)" hidden>‹</button>
+      <nav id="crumbs" aria-label="层级导航"></nav>
+      <div id="search">
+        <button type="button" id="search-toggle" class="tb-btn" aria-label="搜索">⌕</button>
+        <div class="search-box">
+          <input id="search-input" type="search" placeholder="搜索车间 / 产线 / 设备 / 建筑" autocomplete="off" enterkeyhint="search" aria-label="搜索" />
+          <button type="button" id="search-close" class="tb-btn" aria-label="关闭搜索">×</button>
+          <div id="search-results" role="listbox"></div>
+        </div>
+      </div>
+      <button type="button" id="btn-reset" class="tb-btn wide-only" title="回到当前层级的默认视角">复位视角</button>
+      <a id="back-to-catalog" class="tb-btn wide-only" href="./index.html#/toc">返回目录</a>
+      <button type="button" id="tools-toggle" class="tb-btn" aria-expanded="false">工具</button>
+    </header>
+
+    <div id="hud"></div>
+    <aside id="overview" aria-label="园区总览"></aside>
+    <div id="tools" hidden>
+      <div class="tools-head"><b>工具</b><button type="button" id="tools-close" class="tb-btn" aria-label="关闭">×</button></div>
+      <div class="tools-body" id="tools-body">
+        <section>
+          <h4>视角</h4>
+          <div class="tools-grid">
+            <button type="button" data-view="reset">复位视角</button>
+            <button type="button" data-view="top">俯视</button>
+            <button type="button" data-view="day" aria-pressed="false">日间模式</button>
+            <button type="button" data-view="measure" aria-pressed="false">测量距离</button>
+          </div>
+        </section>
+        <section>
+          <h4>专题图层</h4>
+          <div class="tools-grid three">
+            <button type="button" data-layer="ELECTRICAL" aria-pressed="false">电力</button>
+            <button type="button" data-layer="THERMAL" aria-pressed="false">热网</button>
+            <button type="button" data-layer="ENERGY" aria-pressed="false">供冷</button>
+          </div>
+        </section>
+        <section id="tools-nav">
+          <h4>页面</h4>
+          <div class="tools-grid">
+            <button type="button" id="open-map">园区地图</button>
+            <a href="./index.html#/toc">返回目录</a>
+            <button type="button" id="open-login">登录</button>
+          </div>
+        </section>
+        <section id="tools-admin" hidden><h4>系统管理</h4><div class="tools-grid"></div></section>
+        <div id="tools-overview"></div>
+        <small id="renderer-backend"></small>
+      </div>
+    </div>
+    <div id="layer-legend" hidden></div>
+    <aside id="detail" aria-label="详情" hidden></aside>
+    <div id="dock" aria-label="能源驾驶舱"></div>
+  </div>
+
+  <div id="boot" role="status" aria-live="polite">
+    <div class="boot-poster"></div>
+    <div class="boot-card">
+      <strong class="boot-title">三维园区加载中</strong>
+      <div class="boot-bar"><i></i></div>
+      <div class="boot-text"><span class="boot-phase">准备中</span><b class="boot-pct">0%</b></div>
+      <div class="boot-actions">
+        <button type="button" class="boot-retry" hidden>重试</button>
+        <a class="boot-data" href="./index.html#/sz" target="_top">看数据页</a>
+      </div>
+    </div>
+  </div>
+  <noscript>需要启用 JavaScript 才能查看三维场景。<a href="./index.html">看数据页</a></noscript>
+
+  <script type="module" src="/src/cockpit-boot.js"></script>
+</body>
+</html>

@@ -75,6 +75,8 @@ web/public/*
 !web/public/fixtures/*.geojson
 !web/public/fonts/
 !web/public/fonts/*.woff2
+!web/public/posters/
+!web/public/posters/*.webp
 !web/public/vendor/
 !web/public/vendor/**
 src/assets/
@@ -116,3 +118,24 @@ __pycache__/
 .env*
 !deployment/.env.demo.example
 
+
+# ====================================================================
+# 7. 数据库备份 / 凭据文件 / 抓包 (Backups, Credentials & Captures)
+#    scripts/backup-postgres.sh 默认输出到 ./backups/，含整库数据，绝不入库。
+# ====================================================================
+/backups/
+*.sql.gz
+*.dump
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa*
+id_ed25519*
+id_ecdsa*
+.npmrc
+.netrc
+.git-credentials
+credentials.json
+service-account*.json
+*.har

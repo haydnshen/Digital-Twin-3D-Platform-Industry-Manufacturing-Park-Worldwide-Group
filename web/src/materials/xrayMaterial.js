@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import { uniform, float, dot, clamp, oneMinus, normalView, positionViewDirection } from 'three/tsl';
 

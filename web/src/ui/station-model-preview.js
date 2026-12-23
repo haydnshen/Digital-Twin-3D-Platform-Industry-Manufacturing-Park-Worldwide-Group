@@ -1,122 +1,88 @@
-import * as THREE from 'three';
-import { createModelLoader, createPlaceholder } from '../three-utils/model-loader.js';
+import * as THREE from 'three/webgpu';
+import { createModelLoader } from '../three-utils/model-loader.js';
 
-export function createStationModelPreview() {
-  const root = document.querySelector('.station-model');
-  const room = document.querySelector('.station-room');
+function disposeModel(root) {
+  root?.traverse((o) => {
+    o.geometry?.dispose?.();
+    [].concat(o.material || []).forEach((m) => {
+      Object.values(m).forEach((v) => v?.isTexture && v.dispose());
+      m.dispose?.();
+    });
+  });
+}
+
+// 站房模型小预览(访客弹窗与管理员上传共用，按需加载)。
+// show() 成功返回 { size, triangles }，失败返回 null 且不留下任何画面。
+export function createStationModelPreview(root) {
   let renderer = null;
-  let scene = null;
-  let camera = null;
   let model = null;
   let raf = 0;
-  let token = 0;
-  let loaderPromise = null;
+  let disposed = false;
 
-  function ensureRenderer() {
-    if (!root || renderer) return;
-    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.domElement.className = 'station-preview-canvas';
-    root.prepend(renderer.domElement);
-    scene = new THREE.Scene();
-    camera = new THREE.PerspectiveCamera(42, 1, 0.1, 80);
-    camera.position.set(5.5, 4.2, 6.8);
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x1f2937, 1.8));
-    const key = new THREE.DirectionalLight(0xffffff, 2.4);
-    key.position.set(5, 8, 6);
-    scene.add(key);
-  }
-
-  function clearModel() {
+  function dispose() {
+    disposed = true;
     cancelAnimationFrame(raf);
-    raf = 0;
-    if (!model) return;
-    scene?.remove(model);
-    model.traverse?.((o) => {
-      o.geometry?.dispose?.();
-      if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose?.());
-      else o.material?.dispose?.();
-    });
+    disposeModel(model);
     model = null;
+    renderer?.dispose();
+    renderer?.domElement.remove();
+    renderer = null;
   }
 
-  function showFallback() {
-    clearModel();
-    root?.classList.remove('has-model-preview');
-    if (room) room.hidden = false;
-  }
-
-  async function show(modelRef) {
-    const current = ++token;
-    if (!modelRef) {
-      showPlaceholder();
-      return;
-    }
-    ensureRenderer();
-    if (!renderer || !scene || !camera) { showFallback(); return; }
+  async function show(ref) {
+    let loaded = null;
     try {
-      const loader = createModelLoader(renderer);
-      const { scene: loaded, isPlaceholder } = await loader.load(normalizeModelUrl(modelRef));
-      if (current !== token) return;
-      clearModel();
-      model = loaded;
-      model.name = 'station-preview-model';
-      if (isPlaceholder) fitModel(model);
-      else fitModel(model);
+      const gl = new THREE.WebGPURenderer({ antialias: true, alpha: true, forceWebGL: true });
+      gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+      await gl.init();
+      if (disposed) { gl.dispose(); return null; }
+      renderer = gl;
+      const url = /^(https?:|blob:|\/)/i.test(ref) ? ref : `/${ref}`;
+      loaded = (await createModelLoader(gl).load(url, { normalize: false, addPlaceholderIfMissing: false })).scene;
+      const box = new THREE.Box3().setFromObject(loaded);
+      const size = box.getSize(new THREE.Vector3());
+      const max = Math.max(size.x, size.y, size.z);
+      if (!Number.isFinite(max) || max <= 0) throw new Error('empty model');
+      if (disposed) { disposeModel(loaded); return null; }
+      let triangles = 0;
+      loaded.traverse((o) => {
+        const g = o.isMesh && o.geometry;
+        if (g) triangles += ((g.index || g.attributes.position)?.count || 0) / 3 * (o.isInstancedMesh ? o.count : 1);
+      });
+
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 80);
+      camera.position.set(4.4, 3.3, 5.4);
+      camera.lookAt(0, 0, 0);
+      scene.add(new THREE.HemisphereLight(0xffffff, 0x1f2937, 1.8));
+      const key = new THREE.DirectionalLight(0xffffff, 2.4);
+      key.position.set(5, 8, 6);
+      scene.add(key);
+      loaded.position.sub(box.getCenter(new THREE.Vector3()));
+      model = new THREE.Group();
+      model.add(loaded);
+      model.scale.setScalar(4 / max);
       scene.add(model);
-      root?.classList.toggle('has-model-preview', !isPlaceholder);
-      if (room) room.hidden = true;
-      animate();
+      root.prepend(gl.domElement);
+      const frame = () => {
+        if (disposed || !root.isConnected) return;
+        const w = root.clientWidth || 240;
+        const h = Math.max(160, root.clientHeight);
+        gl.setSize(w, h, false);
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        model.rotation.y += 0.006;
+        gl.render(scene, camera);
+        raf = requestAnimationFrame(frame);
+      };
+      frame();
+      return { size, triangles: Math.round(triangles) };
     } catch {
-      if (current === token) showFallback();
+      if (!model) disposeModel(loaded);
+      dispose();
+      return null;
     }
   }
 
-  function showPlaceholder() {
-    ensureRenderer();
-    if (!renderer || !scene || !camera) { showFallback(); return; }
-    clearModel();
-    model = createPlaceholder({ note: '未关联模型文件' });
-    fitModel(model);
-    scene.add(model);
-    root?.classList.add('has-model-preview');
-    if (room) room.hidden = true;
-    animate();
-  }
-
-  function fitModel(object) {
-    const box = new THREE.Box3().setFromObject(object);
-    const size = box.getSize(new THREE.Vector3());
-    const center = box.getCenter(new THREE.Vector3());
-    const scale = 4 / Math.max(size.x, size.y, size.z, 1);
-    object.position.sub(center);
-    object.scale.setScalar(scale);
-  }
-
-  function animate() {
-    if (!renderer || !scene || !camera || !root?.isConnected) return;
-    const w = root.clientWidth || 240;
-    const h = Math.max(160, root.clientHeight - 24);
-    renderer.setSize(w, h, false);
-    camera.aspect = w / h;
-    camera.updateProjectionMatrix();
-    if (model) model.rotation.y += 0.006;
-    renderer.render(scene, camera);
-    raf = requestAnimationFrame(animate);
-  }
-
-  return { show, showFallback };
-}
-
-async function getLoader() {
-  if (!loaderPromise) {
-    loaderPromise = import('three/examples/jsm/loaders/GLTFLoader.js')
-      .then(({ GLTFLoader }) => new GLTFLoader());
-  }
-  return loaderPromise;
-}
-
-function normalizeModelUrl(ref) {
-  if (/^https?:\/\//i.test(ref) || ref.startsWith('/')) return ref;
-  return `/${String(ref).replace(/^\/+/, '')}`;
+  return { show, dispose };
 }

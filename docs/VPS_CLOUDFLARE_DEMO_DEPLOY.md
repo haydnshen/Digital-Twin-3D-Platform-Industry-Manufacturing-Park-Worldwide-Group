@@ -57,7 +57,7 @@ docker logs --tail 30 iiot_simulator
 
 ```bash
 ssh -L 3000:127.0.0.1:3000 <你的用户名>@<MAIN_VPS_TAILSCALE_IP>
-# 浏览器打开 http://127.0.0.1:3000 点击“游客演示模式（无需登录）”
+# 浏览器打开 http://127.0.0.1:3000 ，打开即为访客，直接浏览 (无登录步骤)
 ```
 
 ### Step 2：主力机切换为仅监听 Tailscale 内网（0 公网 Web 端口）
@@ -121,10 +121,10 @@ sudo bash scripts/vps-hardening-audit.sh --mode=edge-proxy --domain=<你的真�
 ```
 
 人工核对 4 项（预期 `FAIL=0`）：
-1. **演示体验**：浏览器打开 `https://<你的真实演示子域名>`，点 **“游客演示模式（无需登录）”**，确认 Console 无 CSP/429 报错、Leaflet 底图正常、`wss://.../ws/telemetry` 持续收到实时遥测数据。
-2. **管理员首次改密**：`grep '^SEED_PASSWORD=' deployment/.env.demo` 查看初始密码，使用 `super` 登录后按提示立即改为个人强密码。
+1. **演示体验**：无痕窗口打开 `https://<你的真实演示子域名>`，应直接进入页面 (打开链接即访客，不弹登录框)；确认 Console 无 CSP/429 报错，Network 里 `api/live/snapshot` 约每 10 秒返回 200 且 `source` 为 `mqtt`，页面标注“模拟数据”。
+2. **管理员首次改密**：点页面右上角“登录”。`grep '^SEED_PASSWORD=' deployment/.env.demo` 查看初始密码，使用 `super` 登录后按提示立即改为个人强密码 (已改过密的现网无需再做)。
 3. **Exit Node 回归**：挂主力机出口的设备外网连通与延迟正常。
-4. **模型热更新**：后续收到设计院 `.glb` 后，经 Tailscale 内网 `scp` 放到主力机 `deployment/models/stations/`，无需重建镜像。
+4. **站房模型替换**：收到设计院 `.glb` 后，用 `admin` 登录页面 → 工具 → 系统管理 → **站房模型（上传 / 替换）**，预览确认后立即生效，可随时恢复历史版本，见 `MODEL_UPLOAD_SOP.md`。
 
 ### Step 5：演示后干净收口
 
@@ -139,6 +139,83 @@ sudo systemctl disable --now caddy
 # （可选）在主力机将 backend 切回纯本机 127.0.0.1 或停止演示栈
 # 停止演示栈（保留数据卷）：docker compose -f docker-compose.demo.yml --env-file deployment/.env.demo down
 ```
+
+---
+
+## 园区模型版本：访客流程、环境变量、升级与回滚
+
+### 访客与管理员
+
+- **打开链接即访客**：没有登录步骤。访客只能读 (`GET`/`HEAD`) 公开接口，响应中的口令字段会被剔除；所有写操作与私有接口 (用户、测点、审计、历史数据等) 返回 401。公开演示站已关闭自助注册。
+- **管理员**：页面右上角“登录” (即 `cockpit.html?login=1`)。
+- 两个园区的数值全部是**模拟数据**：仿真器按园区模型 (`web/src/model/plant-model.mjs`) 每 10 秒发布一拍，页面轮询 `/api/live/snapshot`。某园区任一编码超过 45 秒没有新数据时，接口自动回退到模型推算 (`source: "model"`)，页面数值不中断。
+
+### 环境变量
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `DEMO_PLANT_SYNC` | `1` (编排内固定) | 启动时把园区模型幂等写入 `sites` / `assets` / `telemetry_points`，并关闭指向非模型测点的遗留阈值告警 |
+| `TELEMETRY_PERSIST_MS` | `60000` | 每个资产指标在该时间窗内最多落库一条；实时快照与告警仍逐条处理。`0` = 每条都落库 |
+| `TELEMETRY_RETENTION_HOURS` | `72` | 超过该时长的 `telemetry_data` 每小时分批删除 (**不区分来源，全部删除**)。`0` = 不删除 |
+| `WS_BROADCAST_ALL` | `0` (编排内固定) | 不再向每个 WebSocket 客户端广播全部遥测 |
+| `SIM_INTERVAL_MS` | `10000` | 仿真节拍；必须明显小于 45000，否则快照会回退到模型推算 |
+| `SIM_DEVICE_USERNAME` / `DEVICE_DEMO_PASSWORD` | `synth-device-01` / 无 | 仿真器的 MQTT 账号；口令以及 `EMQX_DASHBOARD_PASSWORD` 为必填，缺失时仿真器直接退出 |
+
+不需要改现有的 `deployment/.env.demo`：新变量在编排文件里都有默认值。
+
+磁盘：两个园区约 3052 行/分钟，72 小时稳态约 1300 万行、约 5 GB (含索引)。需要更小可调大 `TELEMETRY_PERSIST_MS` 或调小 `TELEMETRY_RETENTION_HOURS`。
+
+### 升级
+
+> **注意**：`iiot_simulator` 直接挂载工作区里的 `scripts/simulate-mqtt-telemetry.js`，新脚本依赖新镜像里的园区模型。代码更新后、重建镜像之前，**不要单独重启仿真器或整机**，否则它会反复启动失败。
+
+```bash
+# 1. 备份数据库，保留旧镜像 (回滚用)
+bash scripts/backup-postgres.sh
+docker tag iiot-backend:local iiot-backend:pre-plant
+# 2. 更新代码后构建并切换 (镜像构建时会先跑园区模型单元测试)
+docker compose -f docker-compose.demo.yml --env-file deployment/.env.demo up -d --build
+# 3. 验收
+docker compose -f docker-compose.demo.yml --env-file deployment/.env.demo ps
+docker logs iiot_backend 2>&1 | grep -E "PLANT|RETENTION|INGEST|Subscribed"
+docker logs --tail 5 iiot_simulator
+curl -s 'http://127.0.0.1:3000/api/live/snapshot?site=SITE-EAST-01' | head -c 80   # source 应为 mqtt
+```
+
+`backend` 改绑了 Tailscale IP 时，`curl` 用该地址代替 `127.0.0.1`。
+
+过程与耗时 (测试环境实测，库内 500 万行)：EMQX 因健康检查变更被重建，约 30 秒转为 healthy (账号保存在数据卷中)；后端约 5 秒通过 `/healthz`；启动约 30 秒后后台并发创建索引 `idx_telemetry_ts` (约 8 秒，不阻塞写入)。期间页面会有不到 1 分钟的中断。PostgreSQL 不重建。
+
+从旧版首次升级时后端应依次输出：
+
+```
+[PLANT] 模型已加载: SITE-EAST-01, SITE-DE-01 (636 个编码)
+[PLANT] 资产同步完成: 写入/更新 site=2 asset=676 point=3052 关闭遗留告警=<N> (...)
+[INGEST] 落库节流：每个资产指标每 60000ms 最多一条 (...)
+[MQTT] Subscribed to factory/+/+/telemetry (shared=false)
+[RETENTION] 已创建索引 idx_telemetry_ts (...)
+[RETENTION] 删除 <N> 行 (...)
+```
+
+之后每次重启应为 `site=0 asset=0 point=0`。
+
+对现有数据的影响：
+
+- 不删除任何资产行。旧的 `B01-F01-D01` 等 300 台设备原地改名、改类型，从“未分配设备”移到苏州园区对应产线；`SITE-EAST-01` 改用模型里的园区名称，新增 `SITE-DE-01`。
+- 模型编码的名称、类型、父节点以模型为准，手工改过的会在下次启动时被覆盖。
+- 这些设备的旧随机历史数据仍保留，最多 72 小时后随保留策略清除。
+
+### 回滚
+
+数据库无需还原 (旧版本可直接运行在升级后的库上；改过的名称与层级会保留)。
+
+```bash
+git checkout <升级前的提交>          # 编排文件与仿真器脚本必须一起回到旧版
+BACKEND_IMAGE=iiot-backend:pre-plant \
+  docker compose -f docker-compose.demo.yml --env-file deployment/.env.demo up -d --no-build --no-deps backend simulator
+```
+
+务必带 `--no-deps`：不带时 Compose 会按旧编排重建 EMQX，而旧的 `emqx ctl status` 健康检查在 0.5 CPU 限额下经常超时，会卡在依赖检查上。
 
 ---
 

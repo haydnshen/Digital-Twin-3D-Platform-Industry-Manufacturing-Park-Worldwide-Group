@@ -1,125 +1,55 @@
-// 实时数据客户端：连接「后端」WebSocket 获取遥测广播。
-// 不直连 EMQX，避免在前端暴露 MQTT 凭证 (SPEC B0 / 架构基线)。
-// 仅把数据交给上层，由上层决定只刷新当前选中/可见对象。
-import { authHeaders } from './auth-client.js';
+// 后端接口：除站房详情外都需要登录(管理员工具)，游客不会发出这些请求。
+import { authHeaders, getAuthToken } from './auth-client.js';
 
 export function apiBase() {
   return location.port === '5174' ? `${location.protocol}//${location.hostname}:3000` : '';
 }
 
-async function resJson(res) {
-  const text = await res.text();
-  let body = {};
-  if (text) { try { body = JSON.parse(text); } catch { body = { raw: text }; } }
-  return { ok: res.ok, status: res.status, body };
+async function authedFetch(url, opts = {}) {
+  if (!getAuthToken()) throw new Error('请先登录');
+  return fetch(url, { ...opts, headers: authHeaders(opts.headers || {}) });
 }
 
-// 公开演示模式（游客 token）：先探测同源后端 /healthz 是否可达。
-// - 后端在线（VPS Docker）：放行只读 GET/HEAD 走真实 API，写操作直接拦截提示登录；
-// - 无后端（Vercel 等纯静态托管）：立即抛出以触发调用方 Mock 回落，避免控制台 404/500 噪音。
-let backendProbePromise = null;
-
-export function probeBackendOnline() {
-  if (!backendProbePromise) {
-    backendProbePromise = (async () => {
-      const controller = typeof AbortController === 'function' ? new AbortController() : null;
-      const timer = controller ? setTimeout(() => controller.abort(), 2500) : null;
-      try {
-        const res = await fetch(`${apiBase()}/healthz`, {
-          method: 'GET',
-          cache: 'no-store',
-          ...(controller ? { signal: controller.signal } : {}),
-        });
-        if (!res.ok) return false;
-        const ct = res.headers.get('content-type') || '';
-        if (!ct.includes('application/json')) return false;
-        const data = await res.json();
-        return data?.status === 'healthy';
-      } catch {
-        return false;
-      } finally {
-        if (timer) clearTimeout(timer);
-      }
-    })();
-  }
-  return backendProbePromise;
-}
-
-function isDemoMode() {
-  try { return localStorage.getItem('dt_auth_token') === 'demo-guest'; } catch { return false; }
-}
-
-async function demoAwareFetch(url, opts = {}) {
-  if (!isDemoMode()) return fetch(url, opts);
-  const method = String(opts?.method || 'GET').toUpperCase();
-  if (method !== 'GET' && method !== 'HEAD') {
-    throw new Error('演示访客模式仅支持只读浏览，请登录管理员账号后操作');
-  }
-  const online = await probeBackendOnline();
-  if (!online) throw new Error('demo mode: backend unreachable');
-  return fetch(url, opts);
-}
-
-export async function fetchTopicLayer(systemCode, siteCode) {
-  const q = siteCode ? `?siteCode=${encodeURIComponent(siteCode)}` : '';
-  const res = await demoAwareFetch(`${apiBase()}/api/topic-layers/${encodeURIComponent(systemCode)}${q}`);
-  if (!res.ok) throw new Error(`topic layer ${systemCode} failed: ${res.status}`);
-  return res.json();
-}
-
-export async function fetchEnergySummary(siteCode) {
-  const q = siteCode ? `?siteCode=${encodeURIComponent(siteCode)}` : '';
-  const res = await demoAwareFetch(`${apiBase()}/api/energy/summary${q}`);
-  if (!res.ok) throw new Error(`energy summary failed: ${res.status}`);
-  return res.json();
-}
-
-export async function fetchSiteOverview(siteCode) {
-  const code = siteCode || 'SITE-EAST-01';
-  const res = await demoAwareFetch(`${apiBase()}/api/site-overview/${encodeURIComponent(code)}`);
-  if (!res.ok) throw new Error(`site overview ${code} failed: ${res.status}`);
-  return res.json();
-}
-
-export async function fetchObjectStatus(assetCode) {
-  const res = await demoAwareFetch(`${apiBase()}/api/assets/${encodeURIComponent(assetCode)}`);
-  if (!res.ok) throw new Error(`object status ${assetCode} failed: ${res.status}`);
-  return res.json();
-}
-
-export async function fetchAlarms({ siteCode = '', assetCode = '', status = 'OPEN', limit = 12 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  if (assetCode) params.set('assetCode', assetCode);
-  if (status) params.set('status', status);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/alarms?${params.toString()}`);
-  if (!res.ok) throw new Error(`alarms failed: ${res.status}`);
-  return res.json();
-}
-
+// 站房详情：公开演示站对访客开放；未开放时后端返回 401，由调用方按"无模型"处理
 export async function fetchStationDetail(assetCode) {
-  const res = await demoAwareFetch(`${apiBase()}/api/stations/${encodeURIComponent(assetCode)}`);
+  const res = await fetch(`${apiBase()}/api/stations/${encodeURIComponent(assetCode)}`, { headers: authHeaders() });
   if (!res.ok) throw new Error(`station ${assetCode} failed: ${res.status}`);
   return res.json();
 }
 
-export async function fetchStationHistory(assetCode, metricNames = []) {
-  const names = metricNames.filter(Boolean).slice(0, 6).join(',');
-  const q = names ? `?metricNames=${encodeURIComponent(names)}&limit=60` : '?limit=60';
-  const res = await demoAwareFetch(`${apiBase()}/api/stations/${encodeURIComponent(assetCode)}/history${q}`);
-  if (!res.ok) throw new Error(`station history ${assetCode} failed: ${res.status}`);
-  return res.json();
+const friendly = (status, body) => body?.message || {
+  401: '登录已过期，请重新登录',
+  403: '当前账号没有管理员权限',
+  408: '上传超时，请换个网络再试',
+  413: '文件超过服务器允许的大小',
+}[status] || `服务器返回 ${status}`;
+
+export async function fetchStationModels(siteCode) {
+  const res = await authedFetch(`${apiBase()}/api/models/stations?siteCode=${encodeURIComponent(siteCode)}`);
+  const body = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(friendly(res.status, body));
+  return body;
+}
+
+export async function activateStationModel(assetCode, versionId) {
+  const res = await authedFetch(`${apiBase()}/api/models/activate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ assetCode, versionId }),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(friendly(res.status, body));
+  return body;
 }
 
 export async function fetchAssets(limit = 2000) {
-  const res = await demoAwareFetch(`${apiBase()}/api/assets?limit=${encodeURIComponent(limit)}`);
+  const res = await authedFetch(`${apiBase()}/api/assets?limit=${encodeURIComponent(limit)}`);
   if (!res.ok) throw new Error(`assets failed: ${res.status}`);
   return res.json();
 }
 
 export async function saveAssetSlotBinding(assetCode, slotRef) {
-  const res = await demoAwareFetch(`${apiBase()}/api/assets/${encodeURIComponent(assetCode)}/slot-binding`, {
+  const res = await authedFetch(`${apiBase()}/api/assets/${encodeURIComponent(assetCode)}/slot-binding`, {
     method: 'PATCH',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ slotRef, modelRef: slotRef }),
@@ -129,7 +59,7 @@ export async function saveAssetSlotBinding(assetCode, slotRef) {
 }
 
 export async function saveSupplierPackage(payload) {
-  const res = await demoAwareFetch(`${apiBase()}/api/supplier-packages`, {
+  const res = await authedFetch(`${apiBase()}/api/supplier-packages`, {
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
@@ -139,7 +69,7 @@ export async function saveSupplierPackage(payload) {
 }
 
 export async function fetchSupplierPackages() {
-  const res = await demoAwareFetch(`${apiBase()}/api/supplier-packages`, {
+  const res = await authedFetch(`${apiBase()}/api/supplier-packages`, {
     headers: authHeaders(),
   });
   if (!res.ok) throwApiError(res, 'supplier packages');
@@ -147,7 +77,7 @@ export async function fetchSupplierPackages() {
 }
 
 export async function updateSupplierPackageStatus(id, status, reviewNote = '') {
-  const res = await demoAwareFetch(`${apiBase()}/api/supplier-packages/${encodeURIComponent(id)}/status`, {
+  const res = await authedFetch(`${apiBase()}/api/supplier-packages/${encodeURIComponent(id)}/status`, {
     method: 'PATCH',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ status, reviewNote }),
@@ -158,863 +88,41 @@ export async function updateSupplierPackageStatus(id, status, reviewNote = '') {
 
 export async function fetchModelVersions(supplierPackageId = '') {
   const q = supplierPackageId ? `?supplierPackageId=${encodeURIComponent(supplierPackageId)}` : '';
-  const res = await demoAwareFetch(`${apiBase()}/api/model-versions${q}`);
+  const res = await authedFetch(`${apiBase()}/api/model-versions${q}`);
   if (!res.ok) throwApiError(res, 'model versions');
   return res.json();
 }
 
-export async function uploadModelFile(file, { siteCode = '', assetCode = '', modelType = '', vendorName = '', versionNote = '' } = {}) {
+// 用 XHR 而不是 fetch：需要上传进度
+export function uploadModelFile(file, { siteCode = '', assetCode = '', modelType = '', onProgress, signal } = {}) {
   const form = new FormData();
-  form.append('file', file, file.name);
-  form.append('filename', file.name);
   form.append('siteCode', siteCode);
   form.append('assetCode', assetCode);
   form.append('modelType', modelType);
-  form.append('vendorName', vendorName);
-  form.append('versionNote', versionNote);
-  const res = await demoAwareFetch(`${apiBase()}/api/model-uploads`, {
-    method: 'POST',
-    headers: authHeaders(),
-    body: form,
+  form.append('file', file, file.name);
+  return new Promise((resolve, reject) => {
+    if (!getAuthToken()) { reject(new Error('登录已过期，请重新登录')); return; }
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${apiBase()}/api/model-uploads`);
+    Object.entries(authHeaders()).forEach(([k, v]) => xhr.setRequestHeader(k, v));
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded / e.total);
+    xhr.upload.onload = () => onProgress?.(1);
+    xhr.onload = () => {
+      let body = null;
+      try { body = JSON.parse(xhr.responseText); } catch { /* 代理层返回的不是 JSON */ }
+      if (xhr.status === 201) resolve(body);
+      else reject(new Error(friendly(xhr.status, body)));
+    };
+    xhr.onerror = () => reject(new Error('网络中断，请检查网络后重试'));
+    xhr.onabort = () => reject(new Error('已取消上传'));
+    signal?.addEventListener('abort', () => xhr.abort());
+    xhr.send(form);
   });
-  if (!res.ok) throwApiError(res, 'model upload');
-  return res.json();
 }
 
 export async function fetchReadiness() {
-  const res = await demoAwareFetch(`${apiBase()}/api/readiness`);
+  const res = await authedFetch(`${apiBase()}/api/readiness`);
   if (!res.ok && res.status !== 503) throwApiError(res, 'readiness');
-  return res.json();
-}
-
-export async function fetchWorkorders({ assetCode = '', status = '', limit = 12 } = {}) {
-  const params = new URLSearchParams();
-  if (assetCode) params.set('assetCode', assetCode);
-  if (status) params.set('status', status);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/workorders?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'workorders');
-  return res.json();
-}
-
-export async function fetchWorkorder(id) {
-  const res = await demoAwareFetch(`${apiBase()}/api/workorders/${encodeURIComponent(id)}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'workorder detail');
-  return res.json();
-}
-
-export async function updateWorkorderStatus(id, status, acceptanceNote = '') {
-  const res = await demoAwareFetch(`${apiBase()}/api/workorders/${encodeURIComponent(id)}`, {
-    method: 'PATCH',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ status, acceptanceNote }),
-  });
-  if (!res.ok) throwApiError(res, 'workorder status');
-  return res.json();
-}
-
-export async function fetchWorkorderParts(id) {
-  const res = await demoAwareFetch(`${apiBase()}/api/workorders/${encodeURIComponent(id)}/parts`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'workorder parts');
-  return res.json();
-}
-
-export async function addWorkorderPart(id, payload) {
-  const res = await demoAwareFetch(`${apiBase()}/api/workorders/${encodeURIComponent(id)}/parts`, {
-    method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) throwApiError(res, 'workorder part');
-  return res.json();
-}
-
-export async function fetchReportEnergy({ siteCode = '', days = 7 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('days', String(days));
-  const res = await demoAwareFetch(`${apiBase()}/api/reports/energy?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'energy report');
-  return res.json();
-}
-
-export async function fetchReportAlarms({ siteCode = '', days = 7 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('days', String(days));
-  const res = await demoAwareFetch(`${apiBase()}/api/reports/alarms?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'alarms report');
-  return res.json();
-}
-
-export async function fetchReportWorkorders({ days = 30 } = {}) {
-  const res = await demoAwareFetch(`${apiBase()}/api/reports/workorders?days=${encodeURIComponent(days)}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'workorders report');
-  return res.json();
-}
-
-export async function fetchViewPresets({ role = '', siteCode = '' } = {}) {
-  const params = new URLSearchParams();
-  if (role) params.set('role', role);
-  if (siteCode) params.set('siteCode', siteCode);
-  const res = await demoAwareFetch(`${apiBase()}/api/view-presets?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'view presets');
-  return res.json();
-}
-
-export async function saveViewPreset(payload) {
-  const res = await demoAwareFetch(`${apiBase()}/api/view-presets`, {
-    method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) throwApiError(res, 'save view preset');
-  return res.json();
-}
-
-export async function fetchAnnotations({ assetCode = '', resolved } = {}) {
-  const params = new URLSearchParams();
-  if (assetCode) params.set('assetCode', assetCode);
-  if (resolved !== undefined) params.set('resolved', String(resolved));
-  const res = await demoAwareFetch(`${apiBase()}/api/scene-annotations?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'annotations');
-  return res.json();
-}
-
-export async function saveAnnotation(payload) {
-  const res = await demoAwareFetch(`${apiBase()}/api/scene-annotations`, {
-    method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) throwApiError(res, 'save annotation');
-  return res.json();
-}
-
-export async function resolveAnnotation(id, resolved = true) {
-  const res = await demoAwareFetch(`${apiBase()}/api/scene-annotations/${encodeURIComponent(id)}`, {
-    method: 'PATCH',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ resolved }),
-  });
-  if (!res.ok) throwApiError(res, 'resolve annotation');
-  return res.json();
-}
-
-export async function fetchAuditLogs({ entityType = '', entityId = '', action = '', limit = 50 } = {}) {
-  const params = new URLSearchParams();
-  if (entityType) params.set('entityType', entityType);
-  if (entityId) params.set('entityId', entityId);
-  if (action) params.set('action', action);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/audit-logs?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'audit logs');
-  return res.json();
-}
-
-// 智能巡检
-export async function fetchInspectionRoutes({ siteCode = '', status = '', limit = 200 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  if (status) params.set('status', status);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/inspection-routes?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'inspection routes');
-  return res.json();
-}
-
-export async function saveInspectionRoute(payload) {
-  const res = await demoAwareFetch(`${apiBase()}/api/inspection-routes`, {
-    method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) throwApiError(res, 'save inspection route');
-  return res.json();
-}
-
-export async function updateInspectionRoute(id, payload) {
-  const res = await demoAwareFetch(`${apiBase()}/api/inspection-routes/${encodeURIComponent(id)}`, {
-    method: 'PATCH',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) throwApiError(res, 'update inspection route');
-  return res.json();
-}
-
-export async function deleteInspectionRoute(id) {
-  const res = await demoAwareFetch(`${apiBase()}/api/inspection-routes/${encodeURIComponent(id)}`, {
-    method: 'DELETE',
-    headers: authHeaders(),
-  });
-  if (!res.ok) throwApiError(res, 'delete inspection route');
-  return res.json();
-}
-
-export async function fetchInspectionRecords(routeId) {
-  const res = await demoAwareFetch(`${apiBase()}/api/inspection-routes/${encodeURIComponent(routeId)}/records`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'inspection records');
-  return res.json();
-}
-
-export async function saveInspectionRecord(routeId, payload) {
-  const res = await demoAwareFetch(`${apiBase()}/api/inspection-routes/${encodeURIComponent(routeId)}/records`, {
-    method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) throwApiError(res, 'save inspection record');
-  return res.json();
-}
-
-// 安全与应急
-export async function fetchSafetyFences() {
-  const res = await demoAwareFetch(`${apiBase()}/api/safety-fences`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'safety fences');
-  return res.json();
-}
-
-export async function saveSafetyFence(payload) {
-  const res = await demoAwareFetch(`${apiBase()}/api/safety-fences`, {
-    method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) throwApiError(res, 'save safety fence');
-  return res.json();
-}
-
-export async function fetchSafetyPermits() {
-  const res = await demoAwareFetch(`${apiBase()}/api/safety-permits`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'safety permits');
-  return res.json();
-}
-
-export async function saveSafetyPermit(payload) {
-  const res = await demoAwareFetch(`${apiBase()}/api/safety-permits`, {
-    method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) throwApiError(res, 'save safety permit');
-  return res.json();
-}
-
-export async function updateSafetyPermit(id, payload) {
-  const res = await demoAwareFetch(`${apiBase()}/api/safety-permits/${encodeURIComponent(id)}`, {
-    method: 'PATCH',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) throwApiError(res, 'update safety permit');
-  return res.json();
-}
-
-// 视频与 AI
-export async function fetchCameras() {
-  const res = await demoAwareFetch(`${apiBase()}/api/camera-assets`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'cameras');
-  return res.json();
-}
-
-export async function saveCamera(payload) {
-  const res = await demoAwareFetch(`${apiBase()}/api/camera-assets`, {
-    method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) throwApiError(res, 'save camera');
-  return res.json();
-}
-
-export async function fetchCameraStream(cameraId) {
-  const res = await demoAwareFetch(`${apiBase()}/api/camera-assets/${encodeURIComponent(cameraId)}/stream`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'camera stream');
-  return res.json();
-}
-
-export async function fetchAiEvents({ assetCode = '', eventType = '', limit = 50 } = {}) {
-  const params = new URLSearchParams();
-  if (assetCode) params.set('assetCode', assetCode);
-  if (eventType) params.set('eventType', eventType);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/ai-events?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'ai events');
-  return res.json();
-}
-
-// SCADA 适配登记
-export async function fetchScadaAdapters() {
-  const res = await demoAwareFetch(`${apiBase()}/api/scada-adapters`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'scada adapters');
-  return res.json();
-}
-
-export async function saveScadaAdapter(payload) {
-  const res = await demoAwareFetch(`${apiBase()}/api/scada-adapters`, {
-    method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) throwApiError(res, 'save scada adapter');
-  return res.json();
-}
-
-export async function updateScadaAdapter(id, payload) {
-  const res = await demoAwareFetch(`${apiBase()}/api/scada-adapters/${encodeURIComponent(id)}`, {
-    method: 'PATCH',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) throwApiError(res, 'update scada adapter');
-  return res.json();
-}
-
-export async function fetchUsers() {
-  const res = await demoAwareFetch(`${apiBase()}/api/users`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'users');
-  return res.json();
-}
-
-export async function fetchEdgeGateways({ siteId = '', status = '' } = {}) {
-  const params = new URLSearchParams();
-  if (siteId) params.set('siteId', siteId);
-  if (status) params.set('status', status);
-  const res = await demoAwareFetch(`${apiBase()}/api/edge-gateways?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'edge gateways');
-  return res.json();
-}
-
-export async function fetchPoints({ assetCode = '', metricName = '', limit = 200 } = {}) {
-  const params = new URLSearchParams();
-  if (assetCode) params.set('assetCode', assetCode);
-  if (metricName) params.set('metricName', metricName);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/points?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'points');
-  return res.json();
-}
-
-export async function fetchHistory({ assetCode, metricName = '', aggregate = '', limit = 60 } = {}) {
-  if (!assetCode) throw new Error('assetCode required');
-  const params = new URLSearchParams();
-  params.set('assetCode', assetCode);
-  if (metricName) params.set('metricName', metricName);
-  if (aggregate) params.set('aggregate', aggregate);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/history?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'history');
-  return res.json();
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// 驾驶舱 / 综合
-// ═══════════════════════════════════════════════════════════════════════════
-export async function fetchWeather(siteCode) {
-  const q = siteCode ? `?siteCode=${encodeURIComponent(siteCode)}` : '';
-  const res = await demoAwareFetch(`${apiBase()}/api/weather${q}`);
-  if (!res.ok) throwApiError(res, 'weather');
-  return res.json();
-}
-
-export async function fetchPersonnelOnDuty(siteCode) {
-  const q = siteCode ? `?siteCode=${encodeURIComponent(siteCode)}` : '';
-  const res = await demoAwareFetch(`${apiBase()}/api/personnel/on-duty${q}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'personnel on duty');
-  return res.json();
-}
-
-export async function fetchComplianceSummary(siteCode) {
-  const q = siteCode ? `?siteCode=${encodeURIComponent(siteCode)}` : '';
-  const res = await demoAwareFetch(`${apiBase()}/api/compliance/summary${q}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'compliance summary');
-  return res.json();
-}
-
-export async function fetchCampusTour() {
-  const res = await demoAwareFetch(`${apiBase()}/api/campus-tour`);
-  if (!res.ok) throwApiError(res, 'campus tour');
-  return res.json();
-}
-
-export async function fetchNewsTicker(siteCode) {
-  const q = siteCode ? `?siteCode=${encodeURIComponent(siteCode)}` : '';
-  const res = await demoAwareFetch(`${apiBase()}/api/news-ticker${q}`);
-  if (!res.ok) throwApiError(res, 'news ticker');
-  return res.json();
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// 数据大屏
-// ═══════════════════════════════════════════════════════════════════════════
-export async function fetchBigscreenKpis(siteCode) {
-  const q = siteCode ? `?siteCode=${encodeURIComponent(siteCode)}` : '';
-  const res = await demoAwareFetch(`${apiBase()}/api/bigscreen/kpis${q}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'bigscreen kpis');
-  return res.json();
-}
-
-export async function fetchBigscreenAlarmTicker(siteCode) {
-  const q = siteCode ? `?siteCode=${encodeURIComponent(siteCode)}` : '';
-  const res = await demoAwareFetch(`${apiBase()}/api/bigscreen/alarm-ticker${q}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'bigscreen alarm ticker');
-  return res.json();
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// 设备资产
-// ═══════════════════════════════════════════════════════════════════════════
-export async function fetchEquipmentHealth({ assetCode = '', limit = 20 } = {}) {
-  const params = new URLSearchParams();
-  if (assetCode) params.set('assetCode', assetCode);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/equipment/health?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'equipment health');
-  return res.json();
-}
-
-export async function fetchEquipmentDocuments(assetCode) {
-  const res = await demoAwareFetch(`${apiBase()}/api/equipment/${encodeURIComponent(assetCode)}/documents`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'equipment documents');
-  return res.json();
-}
-
-export async function fetchEquipmentHistory(assetCode, metricNames = []) {
-  const names = metricNames.filter(Boolean).slice(0, 6).join(',');
-  const q = names ? `?metricNames=${encodeURIComponent(names)}&limit=60` : '?limit=60';
-  const res = await demoAwareFetch(`${apiBase()}/api/equipment/${encodeURIComponent(assetCode)}/history${q}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'equipment history');
-  return res.json();
-}
-
-export async function fetchEquipmentCurrentValue(assetCode) {
-  const res = await demoAwareFetch(`${apiBase()}/api/equipment/${encodeURIComponent(assetCode)}/current-value`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'equipment current value');
-  return res.json();
-}
-
-export async function fetchSpareParts({ assetCode = '', limit = 20 } = {}) {
-  const params = new URLSearchParams();
-  if (assetCode) params.set('assetCode', assetCode);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/spare-parts?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'spare parts');
-  return res.json();
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// 报警与通知
-// ═══════════════════════════════════════════════════════════════════════════
-export async function fetchAlarmRules({ siteCode = '', limit = 50 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/alarm-rules?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'alarm rules');
-  return res.json();
-}
-
-export async function fetchPredictiveWarnings({ siteCode = '', limit = 20 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/predictive-warnings?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'predictive warnings');
-  return res.json();
-}
-
-export async function fetchNotifications({ siteCode = '', limit = 20 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/notifications?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'notifications');
-  return res.json();
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// 安全与应急
-// ═══════════════════════════════════════════════════════════════════════════
-export async function fetchGasDetectors({ siteCode = '', limit = 50 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/gas-monitor-points?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'gas detectors');
-  return res.json();
-}
-
-export async function fetchFireSystems({ siteCode = '', limit = 50 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/fire-facilities?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'fire systems');
-  return res.json();
-}
-
-export async function fetchEmergencyPlans({ siteCode = '', limit = 20 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/emergency-plans?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'emergency plans');
-  return res.json();
-}
-
-export async function fetchPersonnelPositions({ siteCode = '', limit = 100 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/personnel-positions?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'personnel positions');
-  return res.json();
-}
-
-export async function fetchEvacuationRoutes({ siteCode = '' } = {}) {
-  const q = siteCode ? `?siteCode=${encodeURIComponent(siteCode)}` : '';
-  const res = await demoAwareFetch(`${apiBase()}/api/evacuation-routes${q}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'evacuation routes');
-  return res.json();
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// 管网
-// ═══════════════════════════════════════════════════════════════════════════
-export async function fetchPipes({ siteCode = '', limit = 200 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/network/pipes?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'pipes');
-  return res.json();
-}
-
-export async function fetchManholes({ siteCode = '', limit = 100 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/network/manholes?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'manholes');
-  return res.json();
-}
-
-export async function fetchCctvNodes({ siteCode = '', limit = 50 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/network/cctv-nodes?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'cctv nodes');
-  return res.json();
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// 视频与 AI
-// ═══════════════════════════════════════════════════════════════════════════
-export async function fetchRecordings({ cameraId = '', limit = 20 } = {}) {
-  const params = new URLSearchParams();
-  if (cameraId) params.set('cameraId', cameraId);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/video/recordings?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'video recordings');
-  return res.json();
-}
-
-export async function fetchCameraPresets(cameraId) {
-  const params = new URLSearchParams();
-  if (cameraId) params.set('cameraId', cameraId);
-  const res = await demoAwareFetch(`${apiBase()}/api/camera-presets?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'camera presets');
-  return res.json();
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// 智能巡检
-// ═══════════════════════════════════════════════════════════════════════════
-export async function fetchInspectionTasks({ siteCode = '', status = '', limit = 50 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  if (status) params.set('status', status);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/inspection-tasks?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'inspection tasks');
-  return res.json();
-}
-
-export async function fetchInspectionTracks({ routeId = '', limit = 50 } = {}) {
-  const params = new URLSearchParams();
-  if (routeId) params.set('routeId', routeId);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/inspection-tracks?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'inspection tracks');
-  return res.json();
-}
-
-export async function fetchInspectionReports({ siteCode = '', limit = 20 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/inspection-reports?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'inspection reports');
-  return res.json();
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// 工单与维保
-// ═══════════════════════════════════════════════════════════════════════════
-export async function fetchPreventiveMaintenance({ siteCode = '', limit = 20 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/preventive-maintenance?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'preventive maintenance');
-  return res.json();
-}
-
-export async function fetchWorkorderKpi({ siteCode = '', days = 30 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('days', String(days));
-  const res = await demoAwareFetch(`${apiBase()}/api/workorders/kpi?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'workorder kpi');
-  return res.json();
-}
-
-export async function fetchKnowledgeBase({ siteCode = '', limit = 20 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/knowledge-base?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'knowledge base');
-  return res.json();
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// 能耗与碳排
-// ═══════════════════════════════════════════════════════════════════════════
-export async function fetchCarbonSummary(siteCode) {
-  const q = siteCode ? `?siteCode=${encodeURIComponent(siteCode)}` : '';
-  const res = await demoAwareFetch(`${apiBase()}/api/energy/carbon${q}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'carbon summary');
-  return res.json();
-}
-
-export async function fetchEnergyOptimization(siteCode) {
-  const q = siteCode ? `?siteCode=${encodeURIComponent(siteCode)}` : '';
-  const res = await demoAwareFetch(`${apiBase()}/api/energy/optimization${q}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'energy optimization');
-  return res.json();
-}
-
-export async function fetchEnergyBenchmarks(siteCode) {
-  const q = siteCode ? `?siteCode=${encodeURIComponent(siteCode)}` : '';
-  const res = await demoAwareFetch(`${apiBase()}/api/energy/benchmarks${q}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'energy benchmarks');
-  return res.json();
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// 工艺运行
-// ═══════════════════════════════════════════════════════════════════════════
-export async function fetchProcessPointTags({ siteCode = '', limit = 200 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/process/point-tags?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'process point tags');
-  return res.json();
-}
-
-export async function fetchTrendGroups({ siteCode = '', limit = 50 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/process/trend-groups?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'trend groups');
-  return res.json();
-}
-
-export async function fetchOperationTickets({ siteCode = '', limit = 20 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/process/operation-tickets?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'operation tickets');
-  return res.json();
-}
-
-export async function fetchProcessBoards({ siteCode = '', limit = 20 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/process/boards?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'process boards');
-  return res.json();
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// 报表与分析
-// ═══════════════════════════════════════════════════════════════════════════
-export async function fetchCustomDashboards({ siteCode = '', limit = 20 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/custom-dashboards?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'custom dashboards');
-  return res.json();
-}
-
-export async function createCustomDashboard(payload) {
-  const res = await demoAwareFetch(`${apiBase()}/api/custom-dashboards`, {
-    method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) throwApiError(res, 'create custom dashboard');
-  return res.json();
-}
-
-export async function fetchCorrelations({ siteCode = '', limit = 20 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/correlation-analyses?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'correlations');
-  return res.json();
-}
-
-export async function fetchSimulations({ siteCode = '', limit = 20 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/process-simulations?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'simulations');
-  return res.json();
-}
-
-export async function fetchExportJobs({ siteCode = '', limit = 20 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/data-exports?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'export jobs');
-  return res.json();
-}
-
-export async function createExportJob(payload) {
-  const res = await demoAwareFetch(`${apiBase()}/api/data-exports`, {
-    method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) throwApiError(res, 'create export job');
-  return res.json();
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// 平台治理 / 管理
-// ═══════════════════════════════════════════════════════════════════════════
-export async function fetchDictionaries({ type = '', limit = 100 } = {}) {
-  const params = new URLSearchParams();
-  if (type) params.set('type', type);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/system-dictionaries?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'dictionaries');
-  return res.json();
-}
-
-export async function fetchRolePermissions({ role = '', limit = 50 } = {}) {
-  const params = new URLSearchParams();
-  if (role) params.set('role', role);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/role-permissions?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'role permissions');
-  return res.json();
-}
-
-export async function updateRolePermission(id, payload) {
-  const res = await demoAwareFetch(`${apiBase()}/api/role-permissions/${encodeURIComponent(id)}`, {
-    method: 'PATCH',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) throwApiError(res, 'update role permission');
-  return res.json();
-}
-
-export async function fetchBimMappings({ siteCode = '', limit = 100 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/bim-mappings?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'bim mappings');
-  return res.json();
-}
-
-export async function fetchSsoSettings() {
-  const res = await demoAwareFetch(`${apiBase()}/api/sso-providers`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'sso settings');
-  return res.json();
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// 水质
-// ═══════════════════════════════════════════════════════════════════════════
-export async function fetchLabRecords({ siteCode = '', limit = 20 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/lab-records?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'lab records');
-  return res.json();
-}
-
-export async function fetchCalibrations({ siteCode = '', limit = 20 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/instrument-calibrations?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'calibrations');
-  return res.json();
-}
-
-export async function fetchRegulatoryReports({ siteCode = '', limit = 20 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/regulatory-reports?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'regulatory reports');
-  return res.json();
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// 药剂
-// ═══════════════════════════════════════════════════════════════════════════
-export async function fetchDosingStations({ siteCode = '', limit = 50 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/dosing-stations?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'dosing stations');
-  return res.json();
-}
-
-export async function fetchChemicalInventory({ siteCode = '', limit = 50 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('limit', String(limit));
-  const res = await demoAwareFetch(`${apiBase()}/api/chemical-inventory?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'chemical inventory');
-  return res.json();
-}
-
-export async function fetchDosingConsumption({ siteCode = '', days = 7 } = {}) {
-  const params = new URLSearchParams();
-  if (siteCode) params.set('siteCode', siteCode);
-  params.set('days', String(days));
-  const res = await demoAwareFetch(`${apiBase()}/api/chemical-consumption?${params.toString()}`, { headers: authHeaders() });
-  if (!res.ok) throwApiError(res, 'dosing consumption');
   return res.json();
 }
 
@@ -1022,88 +130,4 @@ function throwApiError(res, label) {
   if (res.status === 401) throw new Error(`${label} failed: 401 未登录或登录已过期`);
   if (res.status === 403) throw new Error(`${label} failed: 403 当前账号权限不足`);
   throw new Error(`${label} failed: ${res.status}`);
-}
-
-export function createDataClient({ onTelemetry, onStatus, assetCodes = [] } = {}) {
-  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  const host = location.hostname || 'localhost';
-  // 与后端 API 同源（支持 80/443 无端口直连）；vite dev(5174) 下回退到后端 3000
-  const wsHost = location.port === '5174'
-    ? `${host}:3000`
-    : (location.host || `${host}:3000`);
-  const url = `${proto}://${wsHost}/ws/telemetry`;
-  const demoMode = isDemoMode();
-  let ws;
-  let timer;
-  let closed = false;
-  let currentAssetCodes = new Set(assetCodes.filter(Boolean));
-  let broadcastAll = false;
-
-  function sendSubscriptions() {
-    if (ws && ws.readyState === WebSocket.OPEN && currentAssetCodes.size > 0) {
-      ws.send(JSON.stringify({ action: 'subscribe', assetCodes: Array.from(currentAssetCodes) }));
-    }
-  }
-
-  function connect() {
-    if (closed) return;
-    try {
-      ws = new WebSocket(url);
-    } catch {
-      reconnect();
-      return;
-    }
-    ws.onopen = () => {
-      onStatus && onStatus('online');
-      sendSubscriptions();
-    };
-    ws.onclose = () => { onStatus && onStatus('offline'); reconnect(); };
-    ws.onerror = () => onStatus && onStatus('error');
-    ws.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(ev.data);
-        if (msg.type === 'connected') {
-          broadcastAll = msg.broadcastAll === true;
-          return;
-        }
-        if (msg.type === 'subscribed') return;
-        const data = msg.data || msg;
-        const deviceId = data.deviceId || data.assetCode;
-        if (deviceId) onTelemetry && onTelemetry(deviceId, data);
-      } catch { /* 忽略非 JSON */ }
-    };
-  }
-  function reconnect() {
-    if (closed) return;
-    clearTimeout(timer);
-    timer = setTimeout(connect, 4000);
-  }
-
-  if (!demoMode) {
-    connect();
-  } else {
-    // 公开演示模式：仅当探测到后端健康在线时才建立 WS 订阅实时仿真数据；纯静态托管跳过避免无限重连
-    probeBackendOnline().then((online) => {
-      if (online && !closed) connect();
-    });
-  }
-  return {
-    close: () => { closed = true; clearTimeout(timer); ws && ws.close(); },
-    subscribe(assetCodesToAdd) {
-      let changed = false;
-      for (const code of assetCodesToAdd) {
-        if (!code) continue;
-        const c = String(code);
-        if (!currentAssetCodes.has(c)) { currentAssetCodes.add(c); changed = true; }
-      }
-      if (changed || broadcastAll) sendSubscriptions();
-    },
-    unsubscribe(assetCodesToRemove) {
-      for (const code of assetCodesToRemove) {
-        if (!code) continue;
-        currentAssetCodes.delete(String(code));
-      }
-    },
-    getBroadcastAll: () => broadcastAll,
-  };
 }

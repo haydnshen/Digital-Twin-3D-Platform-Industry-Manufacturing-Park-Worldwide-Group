@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 
 /**
  * Generic measurement tool for industrial-park digital twin.
@@ -25,17 +25,17 @@ export function createMeasurementTool({ container, camera, scene, renderer }) {
 
   const lineMaterial = new THREE.LineBasicMaterial({ color: 0x67e8f9, depthTest: false, transparent: true, opacity: 0.95 });
   const pointMaterial = new THREE.MeshBasicMaterial({ color: 0x67e8f9, depthTest: false });
-  const pointGeo = new THREE.SphereGeometry(0.35, 12, 12);
+  const pointGeo = new THREE.SphereGeometry(1, 12, 12);
   const fillMaterial = new THREE.MeshBasicMaterial({ color: 0x67e8f9, transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthTest: false });
 
   function clear() {
     while (root.children.length) {
       const c = root.children[0];
-      if (c.geometry) c.geometry.dispose();
+      if (c.geometry && c.geometry !== pointGeo) c.geometry.dispose();
       root.remove(c);
     }
     points.length = 0;
-    labels.forEach((l) => l.remove());
+    labels.forEach((l) => l.el.remove());
     labels = [];
   }
 
@@ -52,7 +52,8 @@ export function createMeasurementTool({ container, camera, scene, renderer }) {
     raycaster.setFromCamera(pointer, camera);
     const hits = raycaster.intersectObjects(scene.children, true);
     for (const h of hits) {
-      if (h.object === root || h.object.parent === root || h.object.name === 'measurement-root') continue;
+      // 跳过自身、光柱/光晕/轮廓线等透明装饰
+      if (h.object === root || h.object.parent === root || h.object.material?.transparent) continue;
       return h.point.clone();
     }
     return null;
@@ -80,6 +81,8 @@ export function createMeasurementTool({ container, camera, scene, renderer }) {
   }
 
   function updateLabels() {
+    // 端点按相机距离缩放，任何缩放级别下约 10px
+    root.children.forEach((c) => { if (c.geometry === pointGeo) c.scale.setScalar(camera.position.distanceTo(c.position) * 0.005); });
     labels.forEach(updateLabel);
   }
 
@@ -93,6 +96,7 @@ export function createMeasurementTool({ container, camera, scene, renderer }) {
   function addPointMesh(p) {
     const m = new THREE.Mesh(pointGeo, pointMaterial);
     m.position.copy(p);
+    m.scale.setScalar(camera.position.distanceTo(p) * 0.005);
     m.renderOrder = 999;
     root.add(m);
   }
@@ -137,7 +141,7 @@ export function createMeasurementTool({ container, camera, scene, renderer }) {
     // remove preview lines/points/fills (everything)
     while (root.children.length) {
       const c = root.children[0];
-      if (c.geometry) c.geometry.dispose();
+      if (c.geometry && c.geometry !== pointGeo) c.geometry.dispose();
       root.remove(c);
     }
     labels.forEach((l) => l.el.remove());

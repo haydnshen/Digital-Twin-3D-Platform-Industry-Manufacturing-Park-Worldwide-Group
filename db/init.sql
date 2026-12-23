@@ -389,9 +389,9 @@ ON CONFLICT (asset_code) DO UPDATE SET
     name=EXCLUDED.name,
     asset_type=EXCLUDED.asset_type,
     level_code=EXCLUDED.level_code,
-    model_ref=EXCLUDED.model_ref,
     location=EXCLUDED.location,
-    parameters=assets.parameters || EXCLUDED.parameters,
+    -- 本文件每次启动都会重跑：不碰 model_ref，且已有 parameters 优先，否则重启会冲掉管理员上传的站房模型
+    parameters=EXCLUDED.parameters || assets.parameters,
     updated_at=NOW();
 
 INSERT INTO topic_layer_bindings
