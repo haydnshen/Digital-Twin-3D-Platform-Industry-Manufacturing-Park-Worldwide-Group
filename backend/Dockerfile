@@ -18,8 +18,8 @@ FROM node:20-alpine
 WORKDIR /app
 
 # 后端生产依赖
-COPY backend/package.json ./
-RUN npm install --omit=dev --no-audit --no-fund
+COPY backend/package.json backend/package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund
 
 # 后端代码
 COPY backend/server.js backend/mock-api.js ./
