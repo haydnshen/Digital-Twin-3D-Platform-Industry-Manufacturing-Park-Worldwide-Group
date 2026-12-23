@@ -1,109 +1,38 @@
-import { fetchSiteOverview } from '../data/data-client.js';
-import { DEMO_SITE_DIRECTORY, getSiteScene, deriveYearlyEnergy } from '../data/site-scenes.js';
+// 园区总览卡(桌面在左栏，窄屏收进「工具」面板)：园区切换、车间、告警、年度累计。
+import { SITES } from '../model/plant-model.mjs';
+import { energy, esc, mw, num, statusText, wan } from '../data/format.js';
 
-const SITE_STATUS = {
-  'SITE-EAST-01': { state: 'normal', stateText: '正常', alarms: 2, utilization: 86, tag: '制造产业带 / 研发总部' },
-  'SITE-DE-01': { state: 'normal', stateText: '正常', alarms: 1, utilization: 82, tag: '海外 / 化工制药产业' },
-};
-
-export function getSiteRuntime(site) {
-  const key = site?.siteCode || site?.site_code;
-  return SITE_STATUS[key] || { state: 'normal', stateText: '正常', alarms: 0, utilization: 75, tag: '基地' };
-}
-
-// 年度累计能源 = 今日日值 × 截至当日天数（年中口径，与底部驾驶舱数值逻辑自洽）
-function renderSiteEnergyYear(site, scene) {
-  const body = document.getElementById('site-energy-year');
-  if (!body) return;
-  const y = deriveYearlyEnergy(scene?.cockpitBaseline || {});
-  const n = (v, d = 0) => Number(v).toLocaleString('zh-CN', { minimumFractionDigits: d, maximumFractionDigits: d });
-  body.innerHTML = `
-    <div class="site-energy-row"><span>年累计电力</span><b>${n(y.electricMkWh)}</b><i>M kWh</i></div>
-    <div class="site-energy-row"><span>年累计燃气</span><b>${n(y.gasWanM3)}</b><i>万Nm³</i></div>
-    <div class="site-energy-row"><span>年累计热量</span><b>${n(y.heatWanGJ)}</b><i>万GJ</i></div>
-    <div class="site-energy-row"><span>年累计冷量</span><b>${n(y.coldWanGJ)}</b><i>万GJ</i></div>
-    <div class="site-energy-row total"><span>折算碳排</span><b>${n(y.carbonWanT, 1)}</b><i>万tCO₂e</i></div>
-    <em>按今日数值 × ${y.days} 天（截至 8 月底）推算 · 实时模拟</em>`;
-}
-
-export function initOverview({ activeSite, onSelectSite } = {}) {
-  const body = document.getElementById('overview-body');
-  let current = activeSite || DEMO_SITE_DIRECTORY[0];
-  const overviewCache = new Map();
-
-  function render(nextActive = current) {
-    current = nextActive || current;
-    const currentCode = current.siteCode || current.site_code;
-    const apiOverview = overviewCache.get(currentCode);
-    const activeRt = apiOverview || getSiteRuntime(current);
-    const activeScene = getSiteScene(current);
-    renderSiteEnergyYear(current, activeScene);
-
-    if (body) {
-      body.innerHTML = `
-        <label class="site-select-wrap">
-          <span>当前基地</span>
-          <select class="site-select" id="site-select">
-            ${DEMO_SITE_DIRECTORY.map((site) => {
-              const siteCode = site.siteCode || site.site_code;
-              const selected = siteCode === currentCode ? 'selected' : '';
-              return `<option value="${siteCode}" ${selected}>${site.name}</option>`;
-            }).join('')}
-          </select>
-        </label>
-        <div class="site-current ${activeRt.state}">
-          <span class="site-state ${activeRt.state}"></span>
-          <div class="site-main">
-            <b>${current.name}</b>
-            <small>${current.region} · ${activeRt.tag}</small>
-          </div>
-          <div class="site-metrics">
-            <i>${activeRt.stateText}</i>
-            <em>告警 ${activeRt.alarms}</em>
-            <em>${(activeScene.deviceCount || 0).toLocaleString()} 点</em>
-          </div>
-        </div>`;
-
-      const select = body.querySelector('#site-select');
-      if (select) {
-        select.onchange = () => {
-          const site = DEMO_SITE_DIRECTORY.find((s) => (s.siteCode || s.site_code) === select.value);
-          if (site) onSelectSite?.(site);
-        };
-      }
-    }
-
-    if (false) {
-      const rows = [
-        ['当前基地', current.name, activeRt.stateText],
-        ['告警数量', String(activeRt.alarms), activeRt.state === 'warn' ? '预警' : '正常'],
-        ['设备规模', `${activeScene.deviceCount} 台`, `${activeScene.buildings.length} 个单体`],
-        ['运行负荷', `${activeRt.utilization}%`, activeRt.tag],
-      ];
-
-      alarmBody.innerHTML = rows.map(([name, value, meta]) => `
-        <div class="al-row ${activeRt.state === 'warn' && name === '告警数量' ? 'crit' : ''}">
-          <span class="al-dot"></span>
-          <div class="al-main"><b>${name}</b><small>${value}</small></div>
-          <span class="al-lv">${meta}</span>
-        </div>`).join('');
-    }
-    refreshFromApi(currentCode);
-  }
-
-  async function refreshFromApi(siteCode) {
-    if (!siteCode || overviewCache.has(siteCode)) return;
-    try {
-      const data = await fetchSiteOverview(siteCode);
-      overviewCache.set(siteCode, data);
-      const currentCode = current.siteCode || current.site_code;
-      if (currentCode === siteCode) render(current);
-    } catch {
-      // 404/网络失败也缓存，避免每次 render 反复请求导致控制台刷屏
-      overviewCache.set(siteCode, null);
-    }
-  }
-
-  render(current);
-  return { setActiveSite: render };
+export function createOverview({ el, onCode, onSite }) {
+  el.addEventListener('click', (e) => {
+    // 只认切换按钮：<html> 上也有 data-site，裸用 closest('[data-site]') 会让每次点击都整页重载
+    const site = e.target.closest('button[data-site]');
+    if (site) { onSite(site.dataset.site); return; }
+    const item = e.target.closest('[data-code]');
+    if (item) onCode(item.dataset.code);
+  });
+  return {
+    update(snap) {
+      const { site, totals } = snap;
+      const year = energy(totals.year.elecMWh);
+      const scroll = el.scrollTop;
+      el.innerHTML = `
+        <div class="site-switch" role="group" aria-label="切换园区">
+          ${SITES.map((s) => `<button type="button" data-site="${s.code}" aria-pressed="${s.code === site.code}">${s.short}</button>`).join('')}
+        </div>
+        <p class="ov-facts">${num(site.buildings)} 栋建筑 · ${site.devices.length} 台重点设备 · ${num(site.points / 10000)} 万信号点</p>
+        <h4>车间</h4>
+        <div class="children">${Object.values(snap.workshops).map((w) => `<button type="button" class="child" data-code="${w.code}"><i class="dot ${w.status.toLowerCase()}"></i><span>${w.name}</span><b>${mw(w.kw)} MW</b></button>`).join('')}</div>
+        <h4>告警与预警 <em>${snap.counts.ALARM} 告警 · ${snap.counts.WARN} 预警</em></h4>
+        <div class="children">${snap.alarms.map((a) => `<button type="button" class="child" data-code="${a.code}"><i class="dot ${a.status.toLowerCase()}"></i><span>${esc(a.device.name)}<small>${a.device.lineName} · ${a.metricName} ${a.value} ${a.unit}</small></span><b class="st ${a.status.toLowerCase()}">${statusText(a.status)}</b></button>`).join('') || '<p class="note">当前没有告警</p>'}</div>
+        <h4>本年累计 <em>第 ${totals.days} 天</em></h4>
+        <dl class="year">
+          <div><dt>电量</dt><dd>${year.value}<em>${year.unit}</em></dd></div>
+          <div><dt>天然气</dt><dd>${wan(totals.year.gasNm3, 0)}<em>万Nm³</em></dd></div>
+          <div><dt>热量</dt><dd>${wan(totals.year.heatGJ)}<em>万GJ</em></dd></div>
+          <div><dt>冷量</dt><dd>${wan(totals.year.coldGJ)}<em>万GJ</em></dd></div>
+          <div class="total"><dt>碳排</dt><dd>${wan(totals.year.carbonT)}<em>万tCO₂</em></dd></div>
+        </dl>`;
+      el.scrollTop = scroll;
+    },
+  };
 }

@@ -1,5 +1,27 @@
 # 变更说明 (Changelog)
 
+## 2026-12-22 — 首页改为「实时数据的书本」，三维打通四级下钻，全站数据同源
+
+### 新增
+
+- **书本式首页与 77 页目录**（`web/index.html` + `web/src/book/`）：打开链接即访客；封面 + 三张实时卡 + 目录；每页有页码、面包屑、上一页/下一页，链接可分享、刷新留在原页；600 台设备各有一页。不依赖 three.js。
+- **三维驾驶舱独立页**（`web/cockpit.html`）：园区 → 车间 → 产线 → 设备四级下钻、面包屑、搜索到设备、真实加载进度与失败出口；可直接打开，也可嵌入书本。
+- **园区模型**（`web/src/model/`）：前端、后端、仿真器共用一份，逐级求和一致。
+- `GET /api/live/snapshot?site=`：园区实时快照，数据中断 45 秒后回退为模型推算并标明来源。
+- `GET /api/auth/options`：是否开放自助注册。
+- 环境变量 `DEMO_PLANT_SYNC` / `TELEMETRY_PERSIST_MS` / `TELEMETRY_RETENTION_HOURS`，见 `docs/VPS_CLOUDFLARE_DEMO_DEPLOY.md`。
+
+### 修复
+
+- 匿名发送畸形 WebSocket 帧、PostgreSQL 重启会让后端进程退出；MQTT 鉴权失败后不再重连。
+- 不存在的 `/assets/*` 返回首页 HTML 导致旧缓存白屏；未知 `/api/*` 返回 JSON 404。
+- 匿名响应剔除口令字段；日志不再打印初始密码；公网访问 `/metrics` 返回 404。
+- 仿真器不再内置默认口令。
+
+### 移除
+
+- 登录页首屏、单页旧布局与不再引用的平台卡片模块（`web/src/platform/`、`ui/layout.*` 等）。
+
 ## 2026-08-15 — 移除运行时模型转换，改人工作业 GLB 直传 + 模型管线硬化
 
 ### 背景

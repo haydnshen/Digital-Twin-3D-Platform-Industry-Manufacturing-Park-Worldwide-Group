@@ -15,6 +15,9 @@ const http = require('http');
 const { WebSocketServer } = require('ws');
 const path = require('path');
 const { BatchIngestor } = require('./lib/batch-ingestor');
+const { createPlant, SITE_META } = require('./lib/plant');
+const { syncPlantAssets } = require('./lib/plant-sync');
+const { createPersistGate, startRetention } = require('./lib/telemetry-policy');
 const multer = require('multer');
 const { saveUploadedModel, useObjectStorage } = require('./lib/storage-adapter');
 const fs = require('fs');
@@ -142,9 +145,17 @@ app.use((req, res, next) => {
     }
     next();
 });
+// Vite 产物 /assets/* 文件名带内容 hash → 永久缓存。
+// 不存在的文件必须 404：若回退到 index.html，旧 hash 引用会拿到 HTML 导致白屏。
+const hashedAssets = express.static(path.join(webDist, 'assets'), { immutable: true, maxAge: '365d' });
+const missingAsset = (req, res) => res.status(404).set('Cache-Control', 'no-store').type('text/plain').send('Not found');
+app.use(['/assets', '/twin/assets'], hashedAssets, missingAsset);
 // 根路径 / 直接托管新版前端(web/dist)；/twin 保留为兼容别名。旧版 frontend/ 已退役。
-app.use(express.static(webDist));
-app.use('/twin', express.static(webDist));
+const webStatic = express.static(webDist, {
+    setHeaders: (res, file) => { if (file.endsWith('.html')) res.set('Cache-Control', 'no-cache, no-store, must-revalidate'); },
+});
+app.use(webStatic);
+app.use('/twin', webStatic);
 
 // ==========================================================================
 // PostgreSQL Pool
@@ -157,6 +168,11 @@ const pool = new Pool({
     password: process.env.PGPASSWORD,
     max: Number(process.env.PG_POOL_MAX || 10),
 });
+
+// 数据库重启/断网时 pg 会在连接对象上抛 'error'；无人监听则整个进程退出。
+// idle 连接走 pool 事件；已借出的连接 (事务进行中) 需要逐个挂监听。坏连接由 pool 自行剔除。
+pool.on('error', (err) => console.error('[DB] idle connection lost:', err.message));
+pool.on('connect', (client) => client.on('error', () => {}));
 
 const q = (text, params) => pool.query(text, params);
 
@@ -221,7 +237,7 @@ const ALLOW_PUBLIC_REGISTER = process.env.ALLOW_PUBLIC_REGISTER === '1'
     || (process.env.ALLOW_PUBLIC_REGISTER !== '0' && process.env.NODE_ENV !== 'production');
 const PUBLIC_DEMO_GETS = process.env.PUBLIC_DEMO_GETS === '1'
     || (process.env.PUBLIC_DEMO_GETS !== '0' && process.env.NODE_ENV !== 'production');
-const ALWAYS_PUBLIC_GETS = new Set(['/geocode', '/readiness', '/sites/geo', '/site-search']);
+const ALWAYS_PUBLIC_GETS = new Set(['/auth/options', '/geocode', '/readiness', '/sites/geo', '/site-search']);
 const DEMO_PUBLIC_GET_PREFIXES = ['/assets/', '/topic-layers', '/stations', '/energy', '/model-versions', '/site-overview', '/inspection-routes', '/safety-fences', '/safety-permits', '/camera-assets', '/scada-adapters',
     '/spare-parts', '/alarm-rules', '/alarm-notifications', '/predictive-warnings',
     '/process-point-tags', '/trend-groups', '/operation-tickets', '/process-boards',
@@ -251,7 +267,7 @@ const DEMO_PUBLIC_GET_PREFIXES = ['/assets/', '/topic-layers', '/stations', '/en
     '/dosing-stations', '/chemical-inventory', '/chemical-consumption',
     '/weather', '/personnel-summary', '/compliance-summary',
 ];
-const DEMO_PUBLIC_GET_EXACT = new Set(['/assets', '/assets/tree', '/alarms']);
+const DEMO_PUBLIC_GET_EXACT = new Set(['/assets', '/assets/tree', '/alarms', '/live/snapshot']);
 
 // ==========================================================================
 // 生产环境启动前强制校验
@@ -325,20 +341,40 @@ const WRITE_RULES = [
     { test: (m, p) => ['POST','PATCH','PUT','DELETE'].includes(m) && /^\/inspection-reports(\/|$)/.test(p), roles: OPS_UP },
 ];
 
+// 匿名访问公开 GET 时，响应里不得带任何口令字段 (如 assets.parameters.comm.password)
+function hideSecretsFromGuest(req, res) {
+    const h = req.headers.authorization || '';
+    if (h.startsWith('Bearer ')) {
+        try { jwt.verify(h.slice(7), JWT_SECRET); return; } catch { /* 视为访客 */ }
+    }
+    res.json = (body) => res.type('application/json')
+        .send(JSON.stringify(body, (key, value) => (key === 'password' || key === 'password_hash' ? undefined : value)));
+}
+
+// 当前方法+路径是否有已注册的接口 (仅用于给不存在的 GET 返回 404 而非 401；不参与放行判断)
+function apiRouteExists(req) {
+    const method = req.method === 'HEAD' ? 'get' : req.method.toLowerCase();
+    const full = req.baseUrl + req.path;
+    return app._router.stack.some((l) => l.route && l.route.path !== '*' && l.route.methods[method] && l.match(full));
+}
+
 // /api 总守卫：除登录外都需有效 JWT；命中写规则再按角色校验
 function apiGuard(req, res, next) {
     // 公开放行：登录、地理编码代理、基地经纬度(地图定位用)
-    if (req.path === '/auth/login' || (req.path === '/auth/register' && req.method === 'POST')) return next();
-    if (req.method === 'GET' && ALWAYS_PUBLIC_GETS.has(req.path)) return next();
-    if (req.method === 'GET' && PUBLIC_DEMO_GETS) {
-        const demoExact = DEMO_PUBLIC_GET_EXACT.has(req.path);
-        const demoPrefix = DEMO_PUBLIC_GET_PREFIXES.some((prefix) => req.path.startsWith(prefix));
-        if (demoExact || demoPrefix) return next();
+    if (req.method === 'POST' && (req.path === '/auth/login' || req.path === '/auth/register')) return next();
+    const isRead = req.method === 'GET' || req.method === 'HEAD';
+    if (isRead && (ALWAYS_PUBLIC_GETS.has(req.path) || (PUBLIC_DEMO_GETS
+        && (DEMO_PUBLIC_GET_EXACT.has(req.path) || DEMO_PUBLIC_GET_PREFIXES.some((prefix) => req.path.startsWith(prefix)))))) {
+        hideSecretsFromGuest(req, res);
+        return next();
     }
     if (DEMO_PUBLIC_SLOT_BINDING && req.method === 'PATCH' && /^\/assets\/[^/]+\/slot-binding$/.test(req.path)) return next();
     const h = req.headers.authorization || '';
     const token = h.startsWith('Bearer ') ? h.slice(7) : null;
-    if (!token) return res.status(401).json({ error: 'unauthorized', message: '需要登录' });
+    if (!token) {
+        if (isRead && !apiRouteExists(req)) return res.status(404).json({ error: 'not_found' });
+        return res.status(401).json({ error: 'unauthorized', message: '需要登录' });
+    }
     try {
         req.user = jwt.verify(token, JWT_SECRET);
     } catch {
@@ -371,7 +407,7 @@ async function seedUsers() {
                  VALUES ($1,'super',$2,'SUPER_ADMIN','开发方超级管理员',TRUE),
                         ($3,'admin',$4,'ADMIN','客户管理员',TRUE)`,
             [genId('user'), bcrypt.hashSync(pw, 10), genId('user'), bcrypt.hashSync(pw, 10)]);
-        console.warn(`[AUTH] 已创建初始账号 super/admin，默认密码=${pw} —— 请首次登录后立即修改！`);
+        console.warn('[AUTH] 已创建初始账号 super/admin（初始密码取自 SEED_PASSWORD，不写入日志）—— 请首次登录后立即修改！');
     } catch (err) {
         console.error('[AUTH] seedUsers error:', err.message);
     }
@@ -412,7 +448,7 @@ let thresholdCache = new Map();
 async function refreshThresholdCache() {
     try {
         const { rows } = await q(`
-            SELECT a.asset_code, p.point_code, p.metric_name, p.unit,
+            SELECT a.asset_code, p.point_code, p.metric_name, p.unit, p.attributes->>'label' AS label,
                    p.warn_low, p.warn_high, p.alarm_low, p.alarm_high, a.name AS asset_name
             FROM telemetry_points p
             JOIN assets a ON a.id = p.asset_id
@@ -424,6 +460,7 @@ async function refreshThresholdCache() {
             next.set(`${r.asset_code}::${r.metric_name}`, {
                 pointCode: r.point_code,
                 assetName: r.asset_name,
+                label: r.label,
                 unit: r.unit,
                 warnLow: r.warn_low, warnHigh: r.warn_high,
                 alarmLow: r.alarm_low, alarmHigh: r.alarm_high,
@@ -446,26 +483,50 @@ function evaluateThreshold(t, value) {
     return null;
 }
 
-// 入库时的告警闭环：越限则开启告警(去重)，恢复正常则自动关闭
-async function evaluateAlarms(client, assetCode, metricName, value) {
-    const t = thresholdCache.get(`${assetCode}::${metricName}`);
-    if (!t) return;
-    const breach = evaluateThreshold(t, value);
-    if (breach) {
-        const title = `${t.assetName || assetCode} · ${metricName} ${breach.level === 'ALARM' ? '告警' : '预警'}`;
+// 入库时的告警闭环：越限则开启告警(去重)，恢复正常则自动关闭。整批处理，SQL 次数与测点数无关。
+async function evaluateAlarms(client, items) {
+    const breaches = [];
+    const recovered = [];
+    for (const { assetCode, metricName, metricValue } of items) {
+        const t = thresholdCache.get(`${assetCode}::${metricName}`);
+        if (!t) continue;
+        const breach = evaluateThreshold(t, metricValue);
+        if (!breach) {
+            recovered.push({ asset_code: assetCode, point_code: t.pointCode });
+            continue;
+        }
+        breaches.push({
+            id: genId('alm'), asset_code: assetCode, point_code: t.pointCode, metric_name: metricName,
+            title: `${t.assetName || assetCode} · ${t.label || metricName} ${breach.level === 'ALARM' ? '告警' : '预警'}`,
+            level: breach.level, value_text: `${metricValue}${t.unit || ''}`, threshold_text: breach.threshold,
+        });
+    }
+    // 恢复正常：自动关闭该资产该测点的未关闭阈值告警
+    if (recovered.length) {
+        await client.query(`
+            UPDATE alarm_events ae SET status='CLOSED', closed_at=NOW(), updated_at=NOW()
+            FROM jsonb_to_recordset($1::jsonb) AS x(asset_code text, point_code text)
+            WHERE ae.asset_code = x.asset_code AND ae.point_code = x.point_code
+              AND ae.status <> 'CLOSED' AND ae.source = 'threshold'
+        `, [JSON.stringify(recovered)]);
+    }
+    if (breaches.length) {
+        const rows = JSON.stringify(breaches);
+        // 级别变化 (预警<->告警)：关闭旧级别，同一测点只保留当前级别
+        await client.query(`
+            UPDATE alarm_events ae SET status='CLOSED', closed_at=NOW(), updated_at=NOW()
+            FROM jsonb_to_recordset($1::jsonb) AS x(asset_code text, point_code text, level text)
+            WHERE ae.asset_code = x.asset_code AND ae.point_code = x.point_code AND ae.level <> x.level
+              AND ae.status <> 'CLOSED' AND ae.source = 'threshold'
+        `, [rows]);
         // 依赖部分唯一索引 uq_alarm_open 去重 (同资产+测点+级别 仅一条未关闭)
         await client.query(`
             INSERT INTO alarm_events (id, asset_code, point_code, metric_name, title, level, status, source, value_text, threshold_text)
-            VALUES ($1,$2,$3,$4,$5,$6,'OPEN','threshold',$7,$8)
+            SELECT x.id, x.asset_code, x.point_code, x.metric_name, x.title, x.level, 'OPEN', 'threshold', x.value_text, x.threshold_text
+            FROM jsonb_to_recordset($1::jsonb) AS x(id text, asset_code text, point_code text, metric_name text,
+                                                   title text, level text, value_text text, threshold_text text)
             ON CONFLICT (asset_code, point_code, level) WHERE status <> 'CLOSED' DO NOTHING
-        `, [genId('alm'), assetCode, t.pointCode, metricName, title, breach.level,
-            `${value}${t.unit || ''}`, breach.threshold]);
-    } else {
-        // 恢复正常：自动关闭该资产该测点的未关闭阈值告警
-        await client.query(`
-            UPDATE alarm_events SET status='CLOSED', closed_at=NOW(), updated_at=NOW()
-            WHERE asset_code=$1 AND point_code=$2 AND status<>'CLOSED' AND source='threshold'
-        `, [assetCode, t.pointCode]);
+        `, [rows]);
     }
 }
 
@@ -562,6 +623,7 @@ async function ensureDeviceMqttUser(deviceId) {
     const base = process.env.EMQX_API;
     const devicePw = process.env.DEVICE_DEMO_PASSWORD;
     if (!base || !devicePw || !deviceId || provisionedDeviceUsers.has(deviceId)) return;
+    if (plant?.has(deviceId)) return; // 园区模型编码由仿真器用统一账号发布，不逐个开 EMQX 账号
     const token = emqxAuthToken || await emqxLogin();
     if (!token) return;
     const authId = 'password_based:built_in_database';
@@ -602,6 +664,34 @@ async function ensureDeviceMqttUser(deviceId) {
 }
 
 // ==========================================================================
+// 园区模型 (实时缓存) 与落库节流
+// ==========================================================================
+let plant = null;
+async function initPlant() {
+    try {
+        plant = await createPlant();
+        console.log(`[PLANT] 模型已加载: ${plant.siteCodes().join(', ')} (${plant.codes.size} 个编码)`);
+        for (const code of plant.siteCodes()) plant.energy(code); // 预热：首个请求不必现算曲线与峰值
+    } catch (err) {
+        console.error('[PLANT] 模型加载失败，/api/live/snapshot 不可用:', err.message);
+        return;
+    }
+    if (process.env.DEMO_PLANT_SYNC !== '1') return;
+    try {
+        await syncPlantAssets(pool, plant.M);
+    } catch (err) {
+        console.error('[PLANT] 资产同步失败:', err.message);
+    }
+}
+
+// 台账类接口 (概览/能源/专题/站点搜索) 只在演示或开发环境用模型数字；正式生产一律查真实时序库
+const PLANT_FIGURES = process.env.DEMO_PLANT_SYNC === '1' || process.env.NODE_ENV !== 'production';
+const demoPlant = () => (PLANT_FIGURES ? plant : null);
+
+const PERSIST_MS = Number(process.env.TELEMETRY_PERSIST_MS || 0);
+const shouldPersist = createPersistGate(PERSIST_MS);
+
+// ==========================================================================
 // MQTT 采集入库
 // ==========================================================================
 const mqttUrl = process.env.MQTT_URL || 'mqtt://emqx:1883';
@@ -612,12 +702,19 @@ const subscribeTopic = useSharedSub ? `$share/ingest/${mqttTopic.replace(/^\$sha
 
 const mqttClient = mqtt.connect(mqttUrl, {
     clientId, clean: true, connectTimeout: 4000, reconnectPeriod: 5000,
+    // mqtt.js 默认在 CONNACK 被拒后永久停止重连：全新部署时账号尚未创建、EMQX 重启未就绪都会命中
+    reconnectOnConnackError: true,
     username: process.env.MQTT_USERNAME || undefined,
     password: process.env.MQTT_PASSWORD || undefined,
 });
 
-mqttClient.on('connect', () => {
+// 订阅要等模型加载与资产同步完成，避免启动瞬间的消息把园区设备建到"未分配"下
+let markBootReady;
+const bootReady = new Promise((resolve) => { markBootReady = resolve; });
+
+mqttClient.on('connect', async () => {
     console.log(`[MQTT] Connected to ${mqttUrl}`);
+    await bootReady;
     mqttClient.subscribe(subscribeTopic, (err) => {
         if (err) console.error('[MQTT] Subscribe error:', err);
         else console.log(`[MQTT] Subscribed to ${subscribeTopic} (shared=${useSharedSub})`);
@@ -629,21 +726,29 @@ mqttClient.on('close', () => console.log('[MQTT] Connection closed'));
 
 // ── WebSocket 遥测广播：前端经后端取实时(不直连 EMQX，避免暴露 MQTT 凭证) ──
 const httpServer = http.createServer(app);
-const wss = new WebSocketServer({ server: httpServer, path: '/ws/telemetry' });
+// 匿名可连：限制单帧大小与订阅数量
+const wss = new WebSocketServer({ server: httpServer, path: '/ws/telemetry', maxPayload: 64 * 1024 });
+const WS_MAX_SUBSCRIPTIONS = 2000;
 const wsBroadcastAll = process.env.WS_BROADCAST_ALL === '1' || process.env.WS_BROADCAST_ALL === 'true';
 const assetSubscriptions = new Map(); // assetCode -> Set<ws>
 
 function subscribeWs(ws, assetCodes) {
     if (!Array.isArray(assetCodes)) return;
+    ws.codes ||= new Set();
     for (const code of assetCodes) {
-        if (!code) continue;
+        if (!code || ws.codes.size >= WS_MAX_SUBSCRIPTIONS) continue;
         const c = String(code);
         if (!assetSubscriptions.has(c)) assetSubscriptions.set(c, new Set());
         assetSubscriptions.get(c).add(ws);
+        ws.codes.add(c);
     }
 }
 function unsubscribeWs(ws) {
-    for (const set of assetSubscriptions.values()) set.delete(ws);
+    for (const code of ws.codes || []) {
+        const set = assetSubscriptions.get(code);
+        set?.delete(ws);
+        if (set && !set.size) assetSubscriptions.delete(code);
+    }
 }
 function broadcastTelemetry(obj) {
     const msg = JSON.stringify(obj);
@@ -664,6 +769,8 @@ function broadcastTelemetry(obj) {
 }
 
 wss.on('connection', (ws) => {
+    // 畸形帧会触发 'error'；不监听则整个进程退出 (任何匿名访客都能触发)
+    ws.on('error', (err) => console.warn('[WS] client error:', err.message));
     ws.on('message', (raw) => {
         try {
             const msg = JSON.parse(raw.toString());
@@ -712,22 +819,28 @@ mqttClient.on('message', async (topic, message) => {
     const ts = payload.timestamp || payload.ts || new Date().toISOString();
     broadcastTelemetry({ type: 'telemetry', data: { deviceId, metrics, ts } });
 
-    // 异步确保设备资产存在（不阻塞摄入主路径）
-    ensureDeviceAssetAsync(deviceId);
+    // 园区实时缓存：看到每一条消息 (不受落库节流影响)
+    const isPlant = Boolean(plant?.has(deviceId));
+    if (isPlant) plant.ingest(deviceId, metrics, ts);
+    // 非园区设备：异步确保资产存在并刷新 updated_at（不阻塞摄入主路径）
+    else ensureDeviceAssetAsync(deviceId);
+    const tsMs = Number.isFinite(Date.parse(ts)) ? Date.parse(ts) : Date.now();
 
     // 批量缓存遥测与告警判定
     const telemetryRows = [];
     const alarmEvals = [];
     for (const [metricName, metricValue] of Object.entries(metrics)) {
-        telemetryRows.push({
-            assetCode: deviceId,
-            pointCode: null,
-            metricName,
-            metricValue,
-            rawValue: rawValues[metricName] ?? null,
-            topic,
-            ts,
-        });
+        if (shouldPersist(deviceId, metricName, tsMs)) {
+            telemetryRows.push({
+                assetCode: deviceId,
+                pointCode: null,
+                metricName,
+                metricValue,
+                rawValue: rawValues[metricName] ?? null,
+                topic,
+                ts,
+            });
+        }
         alarmEvals.push({ assetCode: deviceId, metricName, metricValue, ts });
     }
     batchIngestor.add(telemetryRows);
@@ -753,6 +866,21 @@ async function ensureDeviceAsset(client, assetCode) {
     `, [genId('asset'), assetCode]);
 }
 
+// 批量落库前补建缺失资产 (telemetry_data / alarm_events 外键)。已确认存在的编码缓存在内存。
+const knownAssets = new Set();
+async function ensureAssetsForBatch(client, codes) {
+    const missing = codes.filter((c) => !knownAssets.has(c));
+    if (!missing.length) return null;
+    await client.query(`
+        INSERT INTO assets (id, site_id, parent_id, asset_code, name, asset_type, level_code, status)
+        SELECT 'asset-' || gen_random_uuid(), 'site-default', 'asset-unassigned', c, c, 'GENERIC', 'DEVICE', 'NORMAL'
+        FROM unnest($1::text[]) AS c
+        ON CONFLICT (asset_code) DO NOTHING
+    `, [missing]);
+    return () => missing.forEach((c) => knownAssets.add(c));
+}
+batchIngestor.setAssetEnsurer(ensureAssetsForBatch, () => knownAssets.clear());
+
 // ==========================================================================
 // API · 健康检查
 // ==========================================================================
@@ -769,7 +897,7 @@ app.get('/metrics', wrap(async (req, res) => {
     if (process.env.NODE_ENV === 'production' && process.env.METRICS_PUBLIC !== '1') {
         const hasForwarded = Boolean(req.headers['x-forwarded-for'] || req.headers['cf-connecting-ip']);
         if (hasForwarded) {
-            return res.status(403).json({ error: 'forbidden', message: 'metrics 仅限内网监控抓取' });
+            return res.status(404).json({ error: 'not_found' }); // 对公网不暴露其存在
         }
     }
     const m = batchIngestor.getMetrics();
@@ -831,6 +959,20 @@ app.get('/metrics', wrap(async (req, res) => {
 app.use('/api', apiGuard);
 
 // ==========================================================================
+// API · 园区实时快照 (原始读数；前端用模型的 buildSnapshot 汇总)
+// ==========================================================================
+app.get('/api/live/snapshot', wrap(async (req, res) => {
+    if (!plant) return res.status(503).json({ error: 'plant_model_unavailable' });
+    const siteCode = typeof req.query.site === 'string' ? req.query.site : '';
+    if (!plant.isSite(siteCode)) return badRequest(res, `site 必须为 ${plant.siteCodes().join(' / ')}`);
+    const body = plant.snapshotBody(siteCode);
+    res.set('Content-Type', 'application/json; charset=utf-8');
+    res.set('Cache-Control', 'no-store');
+    res.set('Content-Length', String(body.length));
+    res.end(body);
+}));
+
+// ==========================================================================
 // API · 认证与用户管理
 // ==========================================================================
 app.post('/api/auth/login', wrap(async (req, res) => {
@@ -845,6 +987,9 @@ app.post('/api/auth/login', wrap(async (req, res) => {
 }));
 
 // 自助注册（开放注册）：新用户默认 VIEWER 角色，注册后即可登录。
+// 登录弹窗据此决定是否显示「注册」
+app.get('/api/auth/options', (req, res) => res.json({ allowRegister: ALLOW_PUBLIC_REGISTER }));
+
 app.post('/api/auth/register', wrap(async (req, res) => {
     if (!ALLOW_PUBLIC_REGISTER) {
         return res.status(403).json({ error: 'registration_disabled', message: '公开演示站已关闭自助注册，请点击游客演示模式或联系管理员' });
@@ -1039,9 +1184,12 @@ function buildSiteOverviewFallback(site, counts = {}) {
 // 站点概览内存缓存（5 分钟）：概览非实时数据，缓存可避免遥测数据量大时反复全表聚合拖慢接口。
 const siteOverviewCache = new Map();
 const SITE_OVERVIEW_CACHE_TTL = 5 * 60 * 1000;
+const ENERGY_METRIC_PATTERN = 'kwh|mwh|energy|_gj|nm3|consumption|耗|电量|能耗';
 
 app.get('/api/site-overview/:siteCode', wrap(async (req, res) => {
     const siteCode = String(req.params.siteCode || '').trim();
+    // 园区模型站点：与实时快照同源，不查时序表
+    if (demoPlant()?.isSite(siteCode)) return res.json(plant.overview(siteCode));
     const cached = siteOverviewCache.get(siteCode);
     if (cached && (Date.now() - cached.ts) < SITE_OVERVIEW_CACHE_TTL) {
         return res.json(cached.data);
@@ -1087,8 +1235,9 @@ app.get('/api/site-overview/:siteCode', wrap(async (req, res) => {
         FROM telemetry_data td
         JOIN assets a ON a.asset_code = td.asset_code
         WHERE a.site_id = $1 AND td.ts >= NOW() - INTERVAL '365 days'
+          AND td.metric_name ~* $2   -- 只累加电量/热量类指标，功率采样不能当能量求和
         GROUP BY LOWER(td.metric_name)
-    `, [site.id])).rows;
+    `, [site.id, ENERGY_METRIC_PATTERN])).rows;
 
     const yearly = buildSiteOverviewFallback(site, counts);
     if (telemetry.length) {
@@ -1128,35 +1277,6 @@ app.get('/api/site-overview/:siteCode', wrap(async (req, res) => {
     res.json(data);
 }));
 
-const CURATED_SITE_CANDIDATES = [
-    {
-        site_code: 'SITE-EAST-01',
-        name: '华东生产基地',
-        region: '华东',
-        address: '江苏省苏州市示范园区',
-        lat: 31.298000,
-        lon: 120.585000,
-        keywords: ['华东', '江苏', '江苏省', '苏州', '苏州市', 'east', 'jiangsu', 'suzhou'],
-    },
-    {
-        site_code: 'SITE-SOUTH-02',
-        name: '华南生产基地',
-        region: '华南',
-        address: '广东省深圳市示范园区',
-        lat: 22.543100,
-        lon: 114.057900,
-        keywords: ['华南', '广东', '广东省', '深圳', '深圳市', 'south', 'guangdong', 'shenzhen'],
-    },
-];
-
-const DEMO_SITE_CANDIDATES = [
-    { site_code: 'SITE-EAST-01', name: '苏州总部园区', region: '华东', address: '江苏省苏州市示范园区', lat: 31.298000, lon: 120.585000, sceneKey: 'SITE-EAST-01', overviewRef: 'demo/site-suzhou-hq', keywords: ['华东', '江苏', '苏州', '总部', 'east', 'jiangsu', 'suzhou'] },
-    { site_code: 'SITE-SOUTH-02', name: '深圳零部件生产园区', region: '华南', address: '广东省深圳市示范园区', lat: 22.543100, lon: 114.057900, sceneKey: 'SITE-SOUTH-02', overviewRef: 'demo/site-shenzhen-parts', keywords: ['华南', '广东', '深圳', '零部件', 'south', 'guangdong', 'shenzhen'] },
-    { site_code: 'SITE-WEST-03', name: '成都组装基地', region: '西南', address: '四川省成都市示范园区', lat: 30.572800, lon: 104.066800, sceneKey: 'SITE-WEST-03', overviewRef: 'demo/site-chengdu-assembly', keywords: ['西南', '四川', '成都', '组装', 'chengdu', 'sichuan'] },
-    { site_code: 'SITE-THAI-04', name: '曼谷海外园区', region: '东南亚', address: '泰国曼谷示范园区', lat: 13.756300, lon: 100.501800, sceneKey: 'SITE-THAI-04', overviewRef: 'demo/site-bangkok-compact', keywords: ['东南亚', '泰国', '曼谷', '海外', 'bangkok', 'thailand'] },
-    { site_code: 'SITE-DE-05', name: '德国海外园区', region: '欧洲', address: '德国示范园区', lat: 51.165700, lon: 10.451500, sceneKey: 'SITE-DE-05', overviewRef: 'demo/site-germany-flat', keywords: ['欧洲', '德国', '海外', '扁平', 'germany', 'deutschland'] },
-];
-
 function normalizeSearchTerm(v) {
     return String(v || '').trim().toLowerCase();
 }
@@ -1190,7 +1310,7 @@ app.get('/api/site-search', wrap(async (req, res) => {
     `, [`%${term}%`]);
 
     const byCode = new Map();
-    for (const s of [...CURATED_SITE_CANDIDATES, ...DEMO_SITE_CANDIDATES].filter((s) => siteMatches(s, term))) byCode.set(s.site_code, s);
+    for (const s of (demoPlant()?.siteCandidates() || []).filter((s) => siteMatches(s, term))) byCode.set(s.site_code, s);
     for (const s of rows) byCode.set(s.site_code, { ...byCode.get(s.site_code), ...s });
 
     const items = [...byCode.values()].map((s) => ({
@@ -1214,7 +1334,7 @@ app.get('/api/geocode', wrap(async (req, res) => {
     if (!term) return res.json({ items: [] });
     try {
         const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=zh&q=${encodeURIComponent(term)}`;
-        const r = await fetch(url, { headers: { 'User-Agent': 'digital-twin-web/0.1 (admin@luckway.org)' } });
+        const r = await fetch(url, { headers: { 'User-Agent': 'digital-twin-demo/1.0' } });
         const data = await r.json();
         res.json({ items: (Array.isArray(data) ? data : []).map((d) => ({ name: d.display_name, lat: Number(d.lat), lon: Number(d.lon) })) });
     } catch (e) {
@@ -1318,6 +1438,7 @@ app.delete('/api/assets/:assetCode', wrap(async (req, res) => {
     if (!rows[0]) return res.status(404).json({ error: 'not_found' });
     await q(`INSERT INTO audit_log (entity_type, entity_id, action, actor, detail) VALUES ('asset', $1, 'DELETE', $2, $3)`,
         [rows[0].id, req.user?.username || req.user?.sub || null, JSON.stringify({ assetCode, name: rows[0].name })]);
+    knownAssets.clear(); // 子节点会级联删除
     await refreshThresholdCache();
     res.json({ ok: true, deleted: rows[0] });
 }));
@@ -1664,13 +1785,36 @@ app.post('/api/models/bind', wrap(async (req, res) => {
     res.json(results);
 }));
 
+// 近 24h 遥测行数在大表上要扫几秒：缓存并后台刷新，接口本身不等全表计数
+const TELEMETRY_COUNT_TTL = 10 * 60 * 1000;
+const telemetryCount = { n: 0, at: 0, pending: null };
+function refreshTelemetryCount() {
+    telemetryCount.pending ||= q(`SELECT COUNT(*)::int AS n FROM telemetry_data WHERE ts >= NOW() - INTERVAL '24 hours'`)
+        .then(({ rows }) => { telemetryCount.n = rows[0].n; telemetryCount.at = Date.now(); })
+        .catch((err) => console.warn('[API] telemetry count failed:', err.message))
+        .finally(() => { telemetryCount.pending = null; });
+    return telemetryCount.pending;
+}
+async function getTelemetry24h() {
+    if (telemetryCount.n > 0) {
+        if (Date.now() - telemetryCount.at > TELEMETRY_COUNT_TTL) refreshTelemetryCount();
+        return telemetryCount.n;
+    }
+    // 尚无缓存：先给一个有上限的快速计数，同时后台做精确计数
+    const { rows } = await q(`SELECT COUNT(*)::int AS n FROM (
+        SELECT 1 FROM telemetry_data WHERE ts >= NOW() - INTERVAL '24 hours' LIMIT 10000) c`);
+    if (rows[0].n < 10000) return rows[0].n;
+    refreshTelemetryCount();
+    return rows[0].n;
+}
+
 app.get('/api/readiness', wrap(async (req, res) => {
     const checks = {};
     try {
         const [sites, assets, telemetry, topicBindings, modelVersions, users] = await Promise.all([
             q('SELECT COUNT(*)::int AS n FROM sites'),
             q('SELECT COUNT(*)::int AS n FROM assets'),
-            q(`SELECT COUNT(*)::int AS n FROM telemetry_data WHERE ts >= NOW() - INTERVAL '24 hours'`),
+            getTelemetry24h(),
             q('SELECT COUNT(*)::int AS n FROM topic_layer_bindings'),
             q('SELECT COUNT(*)::int AS n FROM model_versions'),
             q('SELECT COUNT(*)::int AS n FROM users'),
@@ -1679,7 +1823,7 @@ app.get('/api/readiness', wrap(async (req, res) => {
         checks.storageMode = useObjectStorage() ? 's3' : 'local';
         checks.sites = sites.rows[0].n;
         checks.assets = assets.rows[0].n;
-        checks.telemetry24h = telemetry.rows[0].n;
+        checks.telemetry24h = telemetry;
         checks.topicBindings = topicBindings.rows[0].n;
         checks.modelVersions = modelVersions.rows[0].n;
         checks.users = users.rows[0].n;
@@ -1747,6 +1891,8 @@ function modelFileAvailable(fileUri) {
 
 app.get('/api/energy/summary', wrap(async (req, res) => {
     const siteCode = String(req.query.siteCode || '').trim();
+    // 园区模型站点 (不带 siteCode = 两园区合计)：与实时快照同源
+    if (demoPlant() && (!siteCode || plant.isSite(siteCode))) return res.json(plant.energy(siteCode || null));
     const siteFilter = siteCode ? 'AND s.site_code = $1' : '';
     const params = siteCode ? [siteCode] : [];
     const values = await q(`
@@ -1759,13 +1905,15 @@ app.get('/api/energy/summary', wrap(async (req, res) => {
         LIMIT 20000
     `, params);
     const rows = values.rows;
-    if (!rows.length) return res.json(energyDemoSummary(siteCode));
+    const energyPattern = new RegExp(ENERGY_METRIC_PATTERN, 'i');
+    const energyRows = rows.filter((r) => energyPattern.test(r.metric_name));
+    // 没有电量类指标就不出能耗数字 (功率采样求和不是能量)
+    if (!energyRows.length) return res.json(energyDemoSummary(siteCode));
 
-    const energyRows = rows.filter((r) => /kwh|mwh|energy|consumption|耗|电量|能耗/i.test(r.metric_name));
     const powerRows = rows.filter((r) => /kw|mw|power|load|demand|功率|负荷|需量/i.test(r.metric_name));
     const sum = (list) => list.reduce((n, r) => n + Number(r.metric_value || 0), 0);
     const max = (list) => list.reduce((n, r) => Math.max(n, Number(r.metric_value || 0)), 0);
-    const total = sum(energyRows.length ? energyRows : rows);
+    const total = sum(energyRows);
     const peak = max(powerRows.length ? powerRows : rows);
     const byHour = new Map();
     for (const r of (powerRows.length ? powerRows : rows)) {
@@ -1774,7 +1922,7 @@ app.get('/api/energy/summary', wrap(async (req, res) => {
     }
     const load = [...Array(24)].map((_, h) => Number((byHour.get(h) || 0).toFixed(2)));
     const systemMap = new Map();
-    for (const r of energyRows.length ? energyRows : rows) {
+    for (const r of energyRows) {
         const key = energySystemName(r);
         systemMap.set(key, (systemMap.get(key) || 0) + Number(r.metric_value || 0));
     }
@@ -1784,7 +1932,7 @@ app.get('/api/energy/summary', wrap(async (req, res) => {
         .slice(0, 6)
         .map(([name, value]) => [name, Math.round((value / systemTotal) * 100)]);
     const siteMap = new Map();
-    for (const r of energyRows.length ? energyRows : rows) {
+    for (const r of energyRows) {
         const key = r.site_name || r.site_code;
         siteMap.set(key, (siteMap.get(key) || 0) + Number(r.metric_value || 0));
     }
@@ -1796,7 +1944,7 @@ app.get('/api/energy/summary', wrap(async (req, res) => {
             { label: '今日综合能耗', value: Number(total.toFixed(1)), unit: 'kWh', trend: '实时聚合' },
             { label: '最大需量', value: Number(peak.toFixed(2)), unit: 'kW', trend: '24h峰值' },
             { label: '采集点数', value: rows.length, unit: '点', trend: '24h' },
-            { label: '数据来源', value: energyRows.length || rows.length, unit: '条', trend: 'telemetry_data' },
+            { label: '数据来源', value: energyRows.length, unit: '条', trend: 'telemetry_data' },
         ],
         load,
         compare,
@@ -1813,19 +1961,20 @@ function energySystemName(row) {
     return '动力电';
 }
 
+// 非园区模型站点且无电量数据：如实返回"暂无"，不编造与园区快照矛盾的数字
 function energyDemoSummary(siteCode) {
     return {
         mode: 'demo-fallback',
         siteCode: siteCode || null,
         kpis: [
-            { label: '今日综合能耗', value: 128.6, unit: 'MWh', trend: '+3.2%' },
-            { label: '最大需量', value: 9.4, unit: 'MW', trend: '-0.8%' },
-            { label: '单位产值能耗', value: 0.82, unit: 'kWh/件', trend: '-4.1%' },
-            { label: '碳排放', value: 76.2, unit: 'tCO2', trend: '+1.7%' },
+            { label: '今日用电量', value: '--', unit: 'MWh', trend: '暂无数据' },
+            { label: '最大需量', value: '--', unit: 'MW', trend: '暂无数据' },
+            { label: '实时负荷', value: '--', unit: 'MW', trend: '暂无数据' },
+            { label: '今日碳排放', value: '--', unit: 'tCO2', trend: '暂无数据' },
         ],
-        load: [54, 61, 58, 73, 88, 94, 86, 79, 68, 72, 84, 91],
-        compare: [['苏州总部', 128.6, 'MWh'], ['深圳零部件', 164.2, 'MWh'], ['成都组装', 96.8, 'MWh'], ['曼谷海外', 72.4, 'MWh'], ['德国海外', 68.5, 'MWh']],
-        systems: [['动力电', 42], ['工艺热', 18], ['空压', 16], ['制冷', 14], ['照明办公', 10]],
+        load: [],
+        compare: demoPlant()?.compare() || [],
+        systems: [],
     };
 }
 
@@ -2631,7 +2780,7 @@ const TOPIC_LAYER_DEMO = {
     ELECTRICAL: {
         title: '电力专题',
         color: '#67e8f9',
-        metrics: ['总负荷 8.6MW', '功率因数 0.96', '告警 2', '主干 6 段'],
+        metrics: ['暂无实时数据'],
         stationLinks: [{ code: 'SUBSTATION-01', name: '总变电站', kind: 'substation' }],
         semanticAssets: [
             { assetCode: 'ELEC-SEG-01', name: '总变至一号厂房主干', assetType: 'CABLE_SEGMENT', role: 'trunk' },
@@ -2642,7 +2791,7 @@ const TOPIC_LAYER_DEMO = {
     THERMAL: {
         title: '热网专题',
         color: '#f59e0b',
-        metrics: ['供温 82C', '回温 56C', '压差 0.28MPa', '管段 8 段'],
+        metrics: ['暂无实时数据'],
         stationLinks: [{ code: 'HEAT-EX-01', name: '换热站', kind: 'thermal-station' }],
         semanticAssets: [
             { assetCode: 'THERM-SEG-01', name: '热源至研发楼主管', assetType: 'PIPE_SEGMENT', role: 'supply' },
@@ -2653,7 +2802,7 @@ const TOPIC_LAYER_DEMO = {
     ENERGY: {
         title: '能源管理',
         color: '#4ade80',
-        metrics: ['今日 128.6MWh', '峰值 9.4MW', '成本 10.8万', '碳排 76.2t'],
+        metrics: ['暂无实时数据'],
         stationLinks: [
             { code: 'AIR-STATION-01', name: '空压机站', kind: 'air-compressor-station' },
             { code: 'CHILLER-01', name: '制冷机站', kind: 'chiller-station' },
@@ -2729,8 +2878,12 @@ function buildTopicLayerFromRows(systemCode, siteCode, base, rows) {
 
 app.get('/api/topic-layers/:systemCode', wrap(async (req, res) => {
     const systemCode = String(req.params.systemCode || '').toUpperCase();
-    const layer = TOPIC_LAYER_DEMO[systemCode];
+    let layer = TOPIC_LAYER_DEMO[systemCode];
     if (!layer) return res.status(404).json({ error: 'topic_layer_not_found', systemCode });
+    // 顶部指标取园区快照；siteCode 可传 site_code 或 site id，缺省为苏州园区
+    const wanted = String(req.query.siteCode || 'SITE-EAST-01');
+    const plantSite = demoPlant()?.siteCodes().find((c) => c === wanted || SITE_META[c]?.id === wanted);
+    if (plantSite) layer = { ...layer, metrics: plant.topicMetrics(systemCode, plantSite) || layer.metrics };
     const params = [systemCode];
     let where = 'b.system_code = $1';
     if (req.query.siteCode) {
@@ -3726,7 +3879,13 @@ if (process.env.NODE_ENV !== 'production' || process.env.ENABLE_MOCK_API === '1'
     console.log('[MOCK] mock-api 已在生产环境禁用（默认）；未实现子系统将 404。如需开启设 ENABLE_MOCK_API=1。');
 }
 
-app.get('*', (req, res) => res.sendFile(path.join(webDist, 'index.html')));
+// 未知接口返回 JSON 404，而不是落到 SPA 首页
+app.use('/api', (req, res) => res.status(404).json({ error: 'not_found' }));
+
+app.get('*', (req, res) => {
+    res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.sendFile(path.join(webDist, 'index.html'));
+});
 
 // ==========================================================================
 // 启动与优雅退出
@@ -3741,8 +3900,13 @@ async function start() {
     }
     await applySchema();
     await seedUsers();
+    await initPlant();
     await ensureMqttUsers();
     await refreshThresholdCache();
+    markBootReady();
+    startRetention(pool, Number(process.env.TELEMETRY_RETENTION_HOURS || 0));
+    if (PERSIST_MS > 0) console.log(`[INGEST] 落库节流：每个资产指标每 ${PERSIST_MS}ms 最多一条 (实时缓存/告警仍逐条处理)`);
+    refreshTelemetryCount();
     setInterval(refreshThresholdCache, 60_000).unref();
     httpServer.listen(PORT, () => {
         console.log(`[Server] Listening on port ${PORT}`);

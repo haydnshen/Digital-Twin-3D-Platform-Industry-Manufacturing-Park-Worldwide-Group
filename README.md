@@ -54,7 +54,8 @@ Modbus 设备 ─▶ Node-RED(边缘清洗) ─MQTT▶ EMQX ─▶ 后端采集�
 ├── .env / .env.example     # 环境变量 (生产请改默认密码)
 ├── db/init.sql             # 资产树/时序/告警/工单 schema + 种子 (幂等)
 ├── backend/                # Express API + MQTT 采集入库
-├── web/                    # ★ 主前端：Vite + Three.js 平台（平台 Shell + 3D Runtime）
+├── web/                    # ★ 主前端：index.html「实时数据的书本」(77 页 + 600 台设备页) + cockpit.html 三维驾驶舱
+│   └── src/model/          #   园区模型与页面清单：前端 / 后端 / 仿真器共用的唯一数据口径
 ├── frontend/index.html     # 早期单文件 MVP Demo（Three.js + LERP 看板，历史保留）
 ├── editor/                 # 自托管开源 three-editor（三维编辑/运行端，构建进镜像）
 ├── edge/                   # 边缘网关 Modbus 采集说明与 Node-RED 函数
@@ -62,7 +63,7 @@ Modbus 设备 ─▶ Node-RED(边缘清洗) ─MQTT▶ EMQX ─▶ 后端采集�
 └── monitoring/             # Prometheus + Grafana + Alertmanager 监控栈
 ```
 
-> **两个前端的关系**：`web/` 是当前主前端（平台化多模块 + 原生三维孪生，启动后由后端托管于 `/twin`，根路径 `/` 也指向它）；`frontend/` 是项目最早的单文件 MVP（空压机 LERP 看板），保留用于理解演进脉络与最小可运行样例，两者不冲突。
+> **两个前端的关系**：`web/` 是当前主前端（目录书 + 三维下钻驾驶舱，启动后由后端托管于 `/twin`，根路径 `/` 也指向它）；`frontend/` 是项目最早的单文件 MVP（空压机 LERP 看板），保留用于理解演进脉络与最小可运行样例，两者不冲突。
 
 ## 快速启动（本地演示，一条命令）
 
@@ -77,7 +78,7 @@ docker compose ps
 ### 30 秒看到效果（可选演示遥测）
 
 ```bash
-bash scripts/demo-telemetry.sh   # 向后端容器注入仿真遥测（5 栋楼 × 3 层 × 每层 20 设备 = 300 台）
+bash scripts/demo-telemetry.sh   # 向后端容器注入仿真遥测（2 个园区 × 5 车间 × 3 产线 × 20 台 = 600 台重点设备）
 ```
 
 然后打开 http://localhost:3000 ，三维园区设备随遥测实时变色/联动。
@@ -98,12 +99,13 @@ docker compose -f docker-compose.prod.yml up -d --build
 
 ### 公开演示页（Vercel 轻量化白模）
 
-`web/` 前端可单独部署为**零后端公开展示页**（Vercel 等）：站点目录内置两个园区，均基于 OpenStreetMap **真实建筑轮廓 + 真实路网**生成轻量化白模鸟瞰（各 1500+ 栋建筑、1100+ 条道路，四个 GeoJSON 共约 1.2MB），接口层自动回落内置 Mock 数据（页面右上角出现"演示数据 · DEMO"角标），游客无需登录即可浏览：
+`web/` 前端可单独部署为**零后端公开展示页**（Vercel 等）：站点目录内置两个园区，均基于 OpenStreetMap **真实建筑轮廓 + 真实路网**生成轻量化白模鸟瞰（各 1500+ 栋建筑、1100+ 条道路，四个 GeoJSON 共约 1.2MB），后端不可达时页面按同一园区模型在浏览器内推算（顶部始终标明「模拟数据」），打开链接即可浏览、无需登录：
 
 - **SITE-EAST-01 苏州某工业园区**（华东 · 制造产业带）：220kV 总降、~0.6 M kW 负荷、118t/h 蒸汽、年电力 ~3,500 M kWh（今日值 × 截至当日天数推导）、接入点 300,000 的实时模拟驾驶舱
 - **SITE-DE-01 德国海外园区**（欧洲 · 法兰克福一带化工制药产业园）：220kV 总降、~0.73 M kW 负荷、315t/h 蒸汽（3.6MPa/420°C）的化工级体量
 
-- 公开页仅含 Level 1 园区鸟瞰 + 底部"电力/能源/热网"三舱驾驶舱；下钻/资产上传/真实遥测等完整能力属于**本地/现场部署**形态
+- 公开页可沿 园区 → 车间 → 产线 → 设备 下钻到每一台设备（数据页与三维都可以）；资产上传、真实遥测接入等属于**本地/现场部署**形态
+- 三维海报再生成：`cd web && node scripts/capture-posters.mjs <站点地址>`（需要 playwright）
 - 白模与路网数据再生成：`cd web && node scripts/fetch-park-footprints.mjs [suzhou|germany|all]`（Overpass API，可改 `BBOX` 换任意园区）
 - 数据来源与署名：建筑轮廓与路网 © OpenStreetMap 贡献者（ODbL）；高度缺失建筑按占地面积分级估算
 - 安全响应头（CSP 等）见 `vercel.json`
@@ -135,7 +137,7 @@ docker compose -f docker-compose.prod.yml up -d
 发布一条测试遥测（任选其一）：
 
 ```bash
-# A. 推荐：一键仿真器（自动开户/授权，300 台设备按 3 段通配 topic 发布）
+# A. 推荐：一键仿真器（自动开户/授权，两园区 600 台设备与电表按 3 段通配 topic 发布）
 bash scripts/demo-telemetry.sh
 
 # B. 宿主机已装 mosquitto_pub（演示账号 air_compressor_02，密码见 .env 的 DEVICE_DEMO_PASSWORD）

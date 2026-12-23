@@ -9,6 +9,8 @@ WORKDIR /build
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY web/ ./
+# 园区模型单元测试先过，才允许出包
+RUN if [ -d tests-unit ]; then node --test tests-unit/*.test.mjs; fi
 RUN npm run build
 
 # ===== Stage 2: 运行时 (后端 + 自包含静态产物) =====
@@ -22,6 +24,8 @@ RUN npm install --omit=dev --no-audit --no-fund
 # 后端代码
 COPY backend/server.js backend/mock-api.js ./
 COPY backend/lib ./lib
+# 园区模型 (前端/后端/仿真器同一份)
+COPY web/src/model/plant-model.mjs ./plant-model.mjs
 
 # 自包含静态产物：随镜像分发，不再依赖宿主 bind-mount
 COPY --from=web-builder    /build/dist ./web-dist

@@ -27,14 +27,29 @@ function parseHeaderRow(text) {
 }
 const readText = (file) => new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result || '')); r.readAsText(file, 'utf-8'); });
 
-export function initUploadEntry({ onAssetTree, onCadImage, onModel } = {}) {
-  const openBtn = document.getElementById('open-upload');
-  const modal = document.getElementById('upload-modal');
-  if (!openBtn || !modal) return;
-  modal.querySelector('#upload-close').addEventListener('click', () => { modal.hidden = true; });
-  modal.addEventListener('click', (e) => { if (e.target === modal) modal.hidden = true; });
-  openBtn.addEventListener('click', () => { modal.hidden = false; });
+export const UPLOAD_HTML = `
+  <div class="upload-cat">
+    <h4>① 资产树（CSV / Excel）</h4>
+    <input type="file" id="up-assets" accept=".csv,.xlsx,.xls" />
+    <div class="semantic-map" id="semantic-map" hidden></div>
+    <button class="primary-btn" type="button" id="confirm-assets">确认导入并生成白模</button>
+    <div class="status" id="st-assets">选择资产台账，系统自动识别字段语义；确认后按资产树生成白模建筑与设备</div>
+  </div>
+  <div class="upload-cat">
+    <h4>② CAD 平面图（楼层底图/厂房轮廓参照）</h4>
+    <input type="file" id="up-cad" accept=".dxf,.dwg,.pdf,.png,.jpg,.jpeg,.svg" />
+    <button class="primary-btn" type="button" id="confirm-cad">确认作为地面底图</button>
+    <div class="status" id="st-cad">图片(PNG/JPG/SVG)可直接作为地面底图；DXF/DWG/PDF 需后端转换</div>
+  </div>
+  <div class="upload-cat">
+    <h4>③ 三维模型（BIM/Revit/通用，槽位绑定替换）</h4>
+    <input type="text" id="up-slot" placeholder="目标槽位 assetCode（可留空按文件名约定）" />
+    <input type="file" id="up-model" accept=".ifc,.rvt,.step,.stp,.glb,.gltf,.obj,.stl,.sldprt,.sldasm" />
+    <button class="primary-btn" type="button" id="confirm-model">确认提交转换</button>
+    <div class="status" id="st-model">IFC/Revit/STEP/glTF → 轻量化 → 单位朝向归一化 → 槽位绑定替换</div>
+  </div>`;
 
+export function initUploadEntry(modal, { onAssetTree, onCadImage, onModel } = {}) {
   // ① 资产树
   const assetsInput = modal.querySelector('#up-assets');
   const stAssets = modal.querySelector('#st-assets');
@@ -59,7 +74,13 @@ export function initUploadEntry({ onAssetTree, onCadImage, onModel } = {}) {
     const f = assetsInput.files?.[0];
     if (!f) { stAssets.textContent = '请先选择资产树文件'; return; }
     if (!/\.csv$/i.test(f.name)) { stAssets.textContent = 'Excel 需后端解析，请先另存为 CSV 再上传'; return; }
-    const counts = onAssetTree ? onAssetTree(await readText(f)) : null;
+    let counts = null;
+    try {
+      counts = onAssetTree ? await onAssetTree(await readText(f)) : null;
+    } catch {
+      stAssets.textContent = '生成失败，请稍后再试';
+      return;
+    }
     stAssets.innerHTML = counts
       ? `✅ 已按资产树生成：<b>${counts.buildings}</b> 栋白模建筑、<b>${counts.devices}</b> 台设备。可关闭窗口查看。`
       : '解析为空或字段无法识别（需含资产编码/名称/层级等列）';

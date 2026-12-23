@@ -17,6 +17,10 @@ jobs:
       - run: node --check backend/server.js
       - run: node --check backend/lib/batch-ingestor.js
       - run: node --check backend/lib/storage-adapter.js
+      - run: node --check backend/lib/plant.js
+      - run: node --check backend/lib/plant-sync.js
+      - run: node --check backend/lib/telemetry-policy.js
+      - run: node --check scripts/simulate-mqtt-telemetry.js
       - run: cd backend && npm ci
 
   web-build:
@@ -27,6 +31,8 @@ jobs:
         with:
           node-version: 20
       - run: cd web && npm ci
+      - name: 园区模型单元测试
+        run: cd web && if [ -d tests-unit ]; then node --test tests-unit/*.test.mjs; fi
       - run: cd web && npm run build
 
   docker-config:
@@ -51,6 +57,8 @@ jobs:
       - name: 关闭公开只读 API（让鉴权守卫可被测试覆盖）
         run: |
           sed -i 's/^PUBLIC_DEMO_GETS=.*/PUBLIC_DEMO_GETS=0/' .env
+          # 两份测试会连续登录并批量探测鉴权，默认限流 (登录 5 次/15 分钟) 会误报 429
+          sed -i 's/^AUTH_RATE_LIMIT_MAX=.*/AUTH_RATE_LIMIT_MAX=50/; s/^RATE_LIMIT_MAX=.*/RATE_LIMIT_MAX=600/' .env
           grep -E '^(NODE_ENV|PUBLIC_DEMO_GETS|SEED_PASSWORD)=' .env | sed 's/SEED_PASSWORD=.*/SEED_PASSWORD=<redacted>/'
 
       - name: 启动全栈（EMQX + PostgreSQL + Backend）

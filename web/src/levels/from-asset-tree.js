@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { createClayMaterial } from '../materials/clayMaterial.js';
 import { buildLevel4Assets } from './level4-assets.js';
 
@@ -126,6 +126,8 @@ export function buildFromAssetTree(text) {
   const group = new THREE.Group();
   group.name = 'asset-tree-env';
   const clay = createClayMaterial();
+  // 厂房半透明，里面生成的设备才看得见
+  Object.assign(clay, { transparent: true, opacity: 0.28, depthWrite: false });
   const buildings = [];
   for (const b of layout.buildings) {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(b.size[0], b.size[1], b.size[2]), clay);

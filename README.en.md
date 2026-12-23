@@ -42,7 +42,7 @@ docker compose ps
 Optional live telemetry simulation:
 
 ```bash
-bash scripts/demo-telemetry.sh  # injects 300 simulated devices into the backend
+bash scripts/demo-telemetry.sh  # injects 600 simulated devices (2 parks) into the backend
 ```
 
 Open http://localhost:3000. Initial accounts: `super` / `admin`, password `Twin@Demo2026!` (forced password change on first login).

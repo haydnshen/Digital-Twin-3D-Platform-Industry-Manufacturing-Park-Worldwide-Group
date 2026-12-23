@@ -2,265 +2,31 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>数字孪生 · 轻量化跨行业三维平台</title>
-  <!-- layout.css 由 src/main.js 通过 import 引入 (Vite 处理与打包) -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0f14" />
+  <meta name="description" content="苏州与德国两个园区的电力、综合能源、热网、生产实时总览（全部为模拟数据），无需登录即可浏览。" />
+  <title>EMS 数字孪生 · 园区能源与生产实时总览</title>
+  <style>
+    html { background: #0b0f14; color-scheme: dark; }
+    body { margin: 0; color: #e9eff5; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; }
+    .boot { padding: 24px 16px; max-width: 560px; }
+    .boot h1 { font-size: 22px; line-height: 1.35; margin: 0 0 6px; }
+    .boot p { font-size: 15px; line-height: 1.6; color: #adbac8; margin: 0 0 10px; }
+    .boot .go { display: flex; align-items: center; justify-content: center; min-height: 48px; margin-top: 4px; border-radius: 8px; background: #e9eff5; color: #0b0f14; font-size: 16px; font-weight: 600; text-decoration: none; }
+    .boot .bk { height: 64px; margin-top: 8px; border: 1px solid rgba(176, 201, 230, 0.13); border-radius: 10px; background: #11171f; display: flex; align-items: center; padding: 0 14px; color: #adbac8; font-size: 15px; }
+  </style>
 </head>
 <body>
-  <!-- 登录/注册门禁：未登录时全屏覆盖，登录后隐藏 -->
-  <div class="auth-gate" id="auth-gate">
-    <div class="auth-card">
-      <div class="auth-brand">
-        <span class="brand-dot"></span>
-        <div><strong>数字孪生平台</strong><small>工业物联网 · 三维可视化运营</small></div>
-      </div>
-      <div class="auth-tabs">
-        <button type="button" class="auth-tab active" data-auth-mode="login">登录</button>
-        <button type="button" class="auth-tab" data-auth-mode="register">注册</button>
-      </div>
-      <div class="auth-form" id="auth-form-login">
-        <label class="field">用户名<input id="auth-login-user" type="text" autocomplete="username" placeholder="admin" /></label>
-        <label class="field">密码<input id="auth-login-pass" type="password" autocomplete="current-password" placeholder="********" /></label>
-        <button id="auth-login-submit" class="primary-btn" type="button">登 录</button>
-      </div>
-      <div class="auth-form" id="auth-form-register" hidden>
-        <label class="field">用户名<input id="auth-reg-user" type="text" autocomplete="username" placeholder="字母/数字/下划线" /></label>
-        <label class="field">密码<input id="auth-reg-pass" type="password" autocomplete="new-password" placeholder="至少 8 位" /></label>
-        <label class="field">显示名（可选）<input id="auth-reg-name" type="text" placeholder="例如：张工" /></label>
-        <button id="auth-reg-submit" class="primary-btn" type="button">注 册</button>
-      </div>
-      <div class="auth-status" id="auth-status">新注册账号默认为「只读」权限，可联系管理员提权。</div>
-      <button id="auth-demo-entry" type="button" style="min-height:38px;border:1px solid var(--line-2);border-radius:10px;background:transparent;color:var(--accent,#63e3eb);font-weight:600;font-size:13px;cursor:pointer;">游客演示模式（无需登录）</button>
-    </div>
-  </div>
-  <!-- 门禁显隐与游客演示入口的绑定逻辑在 src/main.js initAuthGate 内（生产 CSP 禁止内联脚本） -->
-  <!-- 移动端汉堡菜单（桌面隐藏，<768px 显示，点击展开/收起左侧抽屉） -->
-  <button class="mobile-menu-toggle" id="mobile-menu-toggle" type="button" aria-label="展开/收起菜单">☰</button>
-  <!-- 三区控制室布局：窄左栏 + 宽中屏画布 + 窄右栏 + 画布外底部面板 -->
   <div id="app">
-    <!-- 左栏：层级与图层控制 -->
-    <aside class="side side-left" id="side-left">
-      <button class="side-toggle" data-toggle="side-left" title="折叠/展开">‹</button>
-      <div class="side-body">
-        <div class="brand">
-          <span class="brand-dot"></span>
-          <div><strong>数字孪生平台</strong><small id="renderer-backend">renderer: …</small></div>
-          <button id="open-login" class="brand-logout" type="button" title="退出登录">退出</button>
-        </div>
-        <section class="card" id="card-overview">
-          <h4>园区总览</h4>
-          <div id="overview-body"></div>
-          <button id="open-map" class="primary-btn">🗺 园区地图定位</button>
-        </section>
-        <section class="card" id="card-platform-modules">
-          <h4>平台模块</h4>
-          <div class="platform-module-nav" id="platform-module-nav"></div>
-        </section>
-        <section class="card" id="card-levels">
-          <h4>视图控制</h4>
-          <div class="stack" id="level-stack">
-            <button data-level="park" class="active">复位园区视角</button>
-          </div>
-        </section>
-        <section class="card" id="card-layers">
-          <h4>专题图层</h4>
-          <div class="grid3" id="layer-toggles">
-            <button data-layer="ELECTRICAL">电力</button>
-            <button data-layer="THERMAL">热网</button>
-            <button data-layer="ENERGY">能源</button>
-            <button data-layer="SAFETY">安全</button>
-          </div>
-        </section>
-        <section class="card" id="card-site-energy">
-          <h4>基地年度累计能源</h4>
-          <div class="site-energy-year" id="site-energy-year"></div>
-        </section>
-        <section class="card" id="card-admin-tools">
-          <h4>系统管理</h4>
-          <button id="open-upload" class="primary-btn">上传模型</button>
-          <button id="open-slot-review" class="primary-btn">槽位审查</button>
-          <button id="open-supplier" class="primary-btn">厂家接入</button>
-          <button id="open-readiness" class="primary-btn">部署检查</button>
-        </section>
-      </div>
-    </aside>
-
-    <!-- 中屏：WebGPU 画布 -->
-    <main class="stage" id="stage">
-      <canvas id="gfx"></canvas>
-
-      <div class="site-hud" id="site-hud">
-        <strong id="site-hud-name">苏州某工业园区</strong>
-        <span id="site-hud-meta">SITE-EAST-01 · 华东 · L1 园区鸟瞰</span>
-        <span id="site-hud-counts">单体 1500 · 设备 300,000 · 正常</span>
-      </div>
-
-      <!-- 左下角搜索：园区地址 / 车间 / 产线 / 设备 → 定位并 45°俯视 -->
-      <div class="searchbox">
-        <div class="sb-input">
-          <span class="sb-ico">⌕</span>
-          <input id="search-input" type="text" placeholder="搜索 园区/车间/产线/设备…" autocomplete="off" />
-        </div>
-        <div class="sb-results" id="search-results"></div>
-      </div>
-      <!-- 底部驾驶舱 dock：电力/能源/热网三舱（由 src/ui/cockpit-dock.js 渲染） -->
-      <div class="energy-dock" id="energy-dock"></div>
-    </main>
-
-    <!-- 数据与模型上传入口 (SPEC B4，可迭代) -->
-    <div class="modal" id="upload-modal" hidden>
-      <div class="modal-card wide">
-        <button class="modal-close" id="upload-close" title="关闭">×</button>
-        <h3>数据与模型上传</h3>
-
-        <div class="upload-cat">
-          <h4>① 资产树（CSV / Excel）</h4>
-          <input type="file" id="up-assets" accept=".csv,.xlsx,.xls" />
-          <div class="semantic-map" id="semantic-map" hidden></div>
-          <button class="primary-btn" id="confirm-assets">确认导入并生成白模</button>
-          <div class="upload-status" id="st-assets">选择资产台账，系统自动识别字段语义；确认后按资产树生成白模建筑与设备</div>
-        </div>
-
-        <div class="upload-cat">
-          <h4>② CAD 平面图（楼层底图/厂房轮廓参照）</h4>
-          <input type="file" id="up-cad" accept=".dxf,.dwg,.pdf,.png,.jpg,.jpeg,.svg" />
-          <button class="primary-btn" id="confirm-cad">确认作为地面底图</button>
-          <div class="upload-status" id="st-cad">图片(PNG/JPG/SVG)可直接作为地面底图；DXF/DWG/PDF 需后端转换</div>
-        </div>
-
-        <div class="upload-cat">
-          <h4>③ 三维模型（BIM/Revit/通用，槽位绑定替换）</h4>
-          <input type="text" id="up-slot" placeholder="目标槽位 assetCode（可留空按文件名约定）" />
-          <input type="file" id="up-model" accept=".ifc,.rvt,.step,.stp,.glb,.gltf,.obj,.stl,.sldprt,.sldasm" />
-          <button class="primary-btn" id="confirm-model">确认提交转换</button>
-          <div class="upload-status" id="st-model">IFC/Revit/STEP/glTF → 轻量化 → 单位朝向归一化 → 槽位绑定替换</div>
-        </div>
-      </div>
-    </div>
-
-  </div>
-
-  <!-- 园区地图定位 (Leaflet + OSM) -->
-  <div class="modal" id="map-modal" hidden>
-    <div class="map-card">
-      <button class="modal-close" id="map-close" title="关闭">×</button>
-      <h3>园区地图定位</h3>
-      <div class="map-search-row">
-        <input id="map-search" type="text" placeholder="输入园区地址/地名搜索定位…" autocomplete="off" />
-        <button id="map-search-btn" class="map-search-btn" type="button">搜索</button>
-        <div class="sb-results" id="map-results"></div>
-      </div>
-      <div class="site-catalog-tools">
-        <label class="catalog-import">
-          导入基地目录
-          <input id="site-catalog-import" type="file" accept=".csv,.json" hidden />
-        </label>
-        <button id="site-catalog-clear-demo" type="button">关闭演示</button>
-        <button id="site-catalog-clear-local" type="button">清空导入</button>
-        <button id="site-catalog-restore-demo" type="button">恢复演示</button>
-        <span id="site-catalog-summary"></span>
-      </div>
-      <div class="map-action-row">
-        <button id="map-back-list" class="map-secondary-btn" type="button" hidden>返回基地列表</button>
-        <button id="map-confirm" class="primary-btn" hidden>确定进入鸟瞰图</button>
-      </div>
-      <div id="map-canvas"></div>
+    <div class="boot">
+      <h1>EMS 数字孪生 · 园区能源与生产实时总览</h1>
+      <p>苏州、德国两个园区的电力、综合能源、热网与生产，一页一页看全。无需登录。</p>
+      <p>模拟数据 · 正在打开实时数字</p>
+      <div class="bk">电力</div><div class="bk">综合能源</div><div class="bk">热网</div>
+      <a class="go" href="#/sz">开始浏览（无需登录）</a>
     </div>
   </div>
-
-  <div class="modal" id="station-modal" hidden>
-    <div class="modal-card station-card">
-      <button class="modal-close" id="station-close" title="关闭">×</button>
-      <h3 id="station-title">站房</h3>
-      <p id="station-subtitle">三维站房运行视图</p>
-      <div class="station-grid">
-        <div class="station-model">
-          <div class="station-room"><i></i><i></i><i></i><i></i></div>
-          <span id="station-model-hint">设备拓扑</span>
-        </div>
-        <div>
-          <div class="station-kpis" id="station-kpis"></div>
-          <div class="station-rows" id="station-rows"></div>
-        </div>
-      </div>
-      <div class="station-tabs">
-        <button class="active" type="button" data-station-tab="params">参数</button>
-        <button type="button" data-station-tab="trend">趋势</button>
-        <button type="button" data-station-tab="alarms">告警</button>
-        <button type="button" data-station-tab="children">子设备</button>
-      </div>
-      <div class="station-tab-body" id="station-tab-body"></div>
-    </div>
-  </div>
-
-  <div class="modal" id="slot-review-modal" hidden>
-    <div class="modal-card wide">
-      <button class="modal-close" id="slot-review-close" title="关闭">×</button>
-      <h3>资产槽位审查</h3>
-      <p id="slot-review-summary">正在读取资产台账...</p>
-      <div class="slot-review-list" id="slot-review-list"></div>
-    </div>
-  </div>
-
-  <div class="modal" id="supplier-modal" hidden>
-    <div class="modal-card wide">
-      <button class="modal-close" id="supplier-close" title="关闭">×</button>
-      <h3>厂家系统与模型接入</h3>
-      <p>上传二次开发上位机、信号表或模型包，审核通过后进入槽位绑定与旧系统迭代。</p>
-      <label class="field">厂家名称<input id="supplier-name" type="text" placeholder="例如：自控供应商 / BIM 供应商" /></label>
-      <label class="field">系统类型<input id="supplier-system" type="text" placeholder="SCADA / EMS / BIM / PLC Gateway" /></label>
-      <label class="field">接口或模型引用<input id="supplier-ref" type="text" placeholder="API 地址、模型包编号、文件路径或版本号" /></label>
-      <label class="field">接入范围<input id="supplier-scope" type="text" placeholder="基地 / 站房 / 产线 / 设备资产编码" /></label>
-      <button id="supplier-submit" class="primary-btn" type="button">提交审核</button>
-      <div class="upload-status" id="supplier-status">等待填写接入信息。</div>
-      <div class="supplier-list" id="supplier-list"></div>
-    </div>
-  </div>
-
-  <div class="modal" id="login-modal" hidden>
-    <div class="modal-card">
-      <button class="modal-close" id="login-close" title="关闭">×</button>
-      <h3>平台登录授权</h3>
-      <p>用于资产导入、槽位绑定、厂家接入等写操作。</p>
-      <label class="field">用户名<input id="login-user" type="text" autocomplete="username" placeholder="admin" /></label>
-      <label class="field">密码<input id="login-pass" type="password" autocomplete="current-password" placeholder="********" /></label>
-      <button id="login-submit" class="primary-btn" type="button">登录</button>
-      <div class="upload-status" id="login-status">未登录。</div>
-    </div>
-  </div>
-
-  <div class="modal" id="readiness-modal" hidden>
-    <div class="modal-card wide">
-      <button class="modal-close" id="readiness-close" title="关闭">×</button>
-      <h3>部署就绪检查</h3>
-      <p>检查数据库、前端构建、专题绑定、遥测、模型版本与权限配置。</p>
-      <div class="readiness-list" id="readiness-list"></div>
-    </div>
-  </div>
-
-  <div class="modal" id="energy-detail-modal" hidden>
-    <div class="modal-card wide energy-detail-card">
-      <button class="modal-close" id="energy-detail-close" title="关闭">×</button>
-      <h3 id="energy-detail-title">能源详情</h3>
-      <div id="energy-detail-body"></div>
-    </div>
-  </div>
-  <div class="modal" id="object-status-modal" hidden>
-    <div class="modal-card wide object-status-card">
-      <button class="modal-close" id="object-status-close" title="关闭">×</button>
-      <h3 id="object-status-title">完整状态参数</h3>
-      <div id="object-status-body"></div>
-    </div>
-  </div>
-
-  <div class="modal" id="asset-detail-modal" hidden>
-    <div class="modal-card wide asset-detail-card">
-      <button class="modal-close" id="asset-detail-close" title="关闭">×</button>
-      <h3 id="asset-detail-title">资产详情</h3>
-      <div id="asset-detail-body"></div>
-    </div>
-  </div>
-
-  <script type="module" src="/src/main.js"></script>
+  <noscript><p style="padding:0 16px;color:#f2c14e">本页需要启用 JavaScript 才能显示实时数字与目录（全部为模拟数据）。请在浏览器设置中开启后刷新。</p></noscript>
+  <script type="module" src="./src/book/main.js"></script>
 </body>
 </html>
